@@ -260,6 +260,8 @@ class RegressionInstrumentation : Instrumentation() {
             "screen visibility" to ::checkScreenVisibilitySetting,
             "demo avatar" to ::checkDemoAvatar,
             "grouping" to ::checkGrouping,
+            "passive services" to ::checkPassiveServices,
+            "system notification users" to ::checkSystemNotificationUsers,
             "grouped layout" to ::checkGroupedCardLayout,
             "conversation tail" to ::checkConversationTail,
             "editor preview" to ::checkEditorPreview,
@@ -984,6 +986,54 @@ class RegressionInstrumentation : Instrumentation() {
         NotificationCard(key, "com.example.test", "App", "Same name", "Title", "Message text",
             key.hashCode().toLong(), ongoing, null, null)
 
+    @Suppress("DEPRECATION")
+    private fun checkSystemNotificationUsers() {
+        val listener = NotificationListener()
+        val notification = android.app.Notification.Builder(isolated, "regression")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .build()
+        fun user(id: Int): android.os.UserHandle = android.os.Parcel.obtain().let { parcel ->
+            try {
+                parcel.writeInt(id)
+                parcel.setDataPosition(0)
+                android.os.UserHandle.CREATOR.createFromParcel(parcel)
+            } finally {
+                parcel.recycle()
+            }
+        }
+        fun notice(uid: Int, user: android.os.UserHandle) =
+            android.service.notification.StatusBarNotification(
+                "android", "android", 62, null, uid, 0, 0, notification, user, 0L)
+        val systemUid = android.os.Process.SYSTEM_UID
+        val ownUid = android.os.Process.myUid()
+        check(listener.isVisibleNotificationUser(notice(ownUid, android.os.Process.myUserHandle())))
+        check(listener.isVisibleNotificationUser(notice(systemUid, user(-1))))
+        check(!listener.isVisibleNotificationUser(notice(ownUid, user(-1))))
+        val currentUserId = notice(ownUid, android.os.Process.myUserHandle()).userId
+        check(!listener.isVisibleNotificationUser(notice(systemUid, user(currentUserId + 1))))
+    }
+
+    private fun checkPassiveServices() {
+        val listener = NotificationListener()
+        val notification = android.app.Notification.Builder(isolated, "regression")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setCategory(android.app.Notification.CATEGORY_SERVICE)
+            .build()
+        val low = android.app.NotificationManager.IMPORTANCE_LOW
+        check(!listener.isPassiveServiceNotification(notification, low))
+        notification.flags = android.app.Notification.FLAG_FOREGROUND_SERVICE
+        check(listener.isPassiveServiceNotification(notification, low))
+        check(!listener.isPassiveServiceNotification(notification, android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        notification.extras.putBoolean(android.app.Notification.EXTRA_PROGRESS_INDETERMINATE, true)
+        check(!listener.isPassiveServiceNotification(notification, low))
+        notification.extras.remove(android.app.Notification.EXTRA_PROGRESS_INDETERMINATE)
+        notification.extras.putInt(android.app.Notification.EXTRA_PROGRESS_MAX, 100)
+        check(!listener.isPassiveServiceNotification(notification, low))
+        notification.extras.remove(android.app.Notification.EXTRA_PROGRESS_MAX)
+        notification.category = android.app.Notification.CATEGORY_NAVIGATION
+        check(!listener.isPassiveServiceNotification(notification, low))
+    }
+
     private fun checkGrouping() {
         // Matching authors alone must not merge unrelated notifications.
         val unidentified = listOf(card("1"), card("2"))
@@ -994,6 +1044,16 @@ class RegressionInstrumentation : Instrumentation() {
         check(CardGrouper.prepare(mixed, 0).size == 3)
         check(CardGrouper.prepare(mixed, 1).single().key == "regular")
         check(CardGrouper.prepare(mixed, 2).single { it.isOngoingGroup }.groupCount == 2)
+        val ranked = listOf(
+            card("regular-top").copy(systemRank = 0),
+            card("permanent-middle", true).copy(systemRank = 1),
+            card("regular-bottom").copy(systemRank = 2),
+            card("permanent-bottom", true).copy(systemRank = 3)
+        )
+        check(CardGrouper.prepare(ranked.reversed(), 0).map { it.key } == ranked.map { it.key })
+        val rankedGroup = CardGrouper.prepare(ranked.reversed(), 2)
+        check(rankedGroup.map { it.systemRank } == listOf(0, 1, 2))
+        check(rankedGroup[1].isOngoingGroup)
         val system = listOf(card("summary").copy(systemGroupKey = "g", isSystemGroupSummary = true),
             card("child1").copy(systemGroupKey = "g"), card("child2").copy(systemGroupKey = "g"))
         check(CardGrouper.prepare(system, 0).single().groupCount == 2)
@@ -1034,6 +1094,17 @@ class RegressionInstrumentation : Instrumentation() {
         check(CardGrouper.prepare(chats, 1).size == 2)
         val sameChat = CardGrouper.prepare(chats.map { it.copy(systemGroupKey = aKey) }, 1).single()
         check(sameChat.groupCount == 2 && !sameChat.isCollapsedGroup)
+        // Slack supplies a workspace group for children with distinct channel shortcuts.
+        val workspaceChats = chats.map { chat ->
+            chat.copy(systemGroupKey = NotificationGrouping.groupKey(true, chat.key, bundled, true,
+                appGroup = "workspace"))
+        }
+        val workspace = CardGrouper.prepare(workspaceChats, 1).single()
+        check(workspace.groupCount == 2)
+        val workspaceSummary = card("workspace-summary").copy(isSystemGroupSummary = true,
+            systemGroupKey = NotificationGrouping.groupKey(true, null, bundled, true, appGroup = "workspace"))
+        check(CardGrouper.prepare(workspaceChats + workspaceSummary, 1).single() == workspace)
+
         check(NotificationGrouping.groupKey(false, "photo-group", "photos-system-group", true) == "photos-system-group")
         check(CardGrouper.prepare(listOf(card("standalone")), 1).size == 1)
     }
@@ -1563,6 +1634,42 @@ class RegressionInstrumentation : Instrumentation() {
             val late = parse(false) // Same path used after the first 24 notifications.
             check(late.senderImage?.getPixel(32, 32) == android.graphics.Color.MAGENTA)
             check(late.previewImage == null)
+            val secondAvatar = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(android.graphics.Color.BLUE)
+            }
+            val me = android.app.Person.Builder().setName("Me").setKey("me").build()
+            val first = android.app.Person.Builder().setName("First").setKey("first")
+                .setIcon(android.graphics.drawable.Icon.createWithBitmap(avatar)).build()
+            val second = android.app.Person.Builder().setName("Second").setKey("second")
+                .setIcon(android.graphics.drawable.Icon.createWithBitmap(secondAvatar)).build()
+            val style = android.app.Notification.MessagingStyle(me).setGroupConversation(true)
+                .setConversationTitle("Group")
+                .addMessage("First message", 1, first)
+                .addMessage("Second message", 2, second)
+                .addMessage("Third message", 3, second)
+            val groupNotification = android.app.Notification.Builder(targetContext, "regression")
+                .setSmallIcon(android.R.drawable.ic_dialog_info).setStyle(style).build()
+            val composite = checkNotNull(service.groupConversationAvatar(groupNotification, style.messages))
+            check(composite.getPixel(82, 46) == android.graphics.Color.MAGENTA)
+            check(composite.getPixel(46, 82) == android.graphics.Color.BLUE)
+            check(composite.getPixel(0, 0) == android.graphics.Color.TRANSPARENT)
+            check(composite.getPixel(118, 106) ushr 24 == 0xFF) { "Framework notification icon badge was missing" }
+            check(service.groupConversationAvatar(groupNotification, style.messages.takeLast(2)) == null)
+            composite.recycle()
+            secondAvatar.recycle()
+            val unpicturedSender = android.app.Person.Builder().setName("No photo").setKey("no-photo").build()
+            val directNotification = android.app.Notification.Builder(targetContext, "regression")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setStyle(android.app.Notification.MessagingStyle(me).setGroupConversation(false)
+                    .addMessage("Direct message", 1, unpicturedSender))
+                .build()
+            val directSbn = android.service.notification.StatusBarNotification("android", "android", 21,
+                null, android.os.Process.myUid(), 0, 0, directNotification,
+                android.os.Process.myUserHandle(), System.currentTimeMillis())
+            val directCard = read.invoke(service, directSbn, emptySet<String>(), false, 0, 0) as NotificationCard
+            check(directCard.senderImage != null && !directCard.hasCompositeAvatar)
+
+
             val full = parse(true) // A cached avatar must not suppress a newly needed preview.
             check(full.previewImage != null)
             check(parse(false).senderImage != null)

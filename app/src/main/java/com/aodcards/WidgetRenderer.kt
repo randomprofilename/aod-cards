@@ -137,8 +137,9 @@ object WidgetRenderer {
         views.setViewVisibility(panel, if (orderedCards.isEmpty()) View.GONE else View.VISIBLE)
         views.setViewPadding(panel, 0, inset, 0, 0)
         views.removeAllViews(panel)
+        val colorContext = settings.cardTheme.colorContext(context)
         orderedCards.forEachIndexed { index, card ->
-            val row = WidgetRows.notificationRow(context, card, settings, scale, width)
+            val row = WidgetRows.notificationRow(context, card, settings, scale, width, colorContext)
             // Reuse positions without hashing notification keys. Each row fully binds its state.
             views.addStableView(panel, row, index)
         }

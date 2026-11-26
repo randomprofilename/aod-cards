@@ -25,5 +25,7 @@ data class NotificationCard(
     val isCustomContent: Boolean = false,
     val lockscreenVisibilityOverride: Int = android.service.notification.NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE,
     val conversationTitle: String? = null,
-    val isBigPicture: Boolean = false
+    val isBigPicture: Boolean = false,
+    val hasCompositeAvatar: Boolean = false,
+    val reportedConversationCount: Int? = null
 )

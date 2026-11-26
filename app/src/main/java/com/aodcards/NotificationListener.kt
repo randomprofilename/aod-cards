@@ -1,6 +1,7 @@
 package com.aodcards
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -331,10 +332,14 @@ class NotificationListener : NotificationListenerService() {
             val parsed = active.asSequence()
                 .filterNot { isMediaNotification(it.notification) }
                 .mapIndexedNotNull { index, sbn ->
-                    if (token != refreshQueue.revision || sbn.user != android.os.Process.myUserHandle()) return@mapIndexedNotNull null
+                    if (token != refreshQueue.revision || !isVisibleNotificationUser(sbn)) return@mapIndexedNotNull null
                     val ranking = Ranking()
                     val hasRanking = rankingMap?.getRanking(sbn.key, ranking) == true
                     val notification = sbn.notification
+                    if (hasRanking && isPassiveServiceNotification(notification, ranking.importance)) {
+                        cardCache.remove(sbn.key)
+                        return@mapIndexedNotNull null
+                    }
                     val conversation = notification.category == Notification.CATEGORY_MESSAGE ||
                         (hasRanking && ranking.isConversation) ||
                         notification.extras?.getString("android.template")?.contains("MessagingStyle") == true
@@ -350,7 +355,8 @@ class NotificationListener : NotificationListenerService() {
                         lockscreenVisibilityOverride = visibilityOverride,
                         systemRank = systemRanks[sbn.key] ?: Int.MAX_VALUE,
                         systemGroupKey = NotificationGrouping.groupKey(conversation, notification.shortcutId,
-                            overrideKey?.takeIf { it.isNotBlank() } ?: sbn.groupKey, sbn.isGroup),
+                            overrideKey?.takeIf { it.isNotBlank() } ?: sbn.groupKey, sbn.isGroup,
+                            appGroup = notification.group),
                         isConversation = conversation,
                         isSystemGroupSummary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
                     )?.let { sbn to it }
@@ -417,6 +423,20 @@ class NotificationListener : NotificationListenerService() {
             val plan = WidgetRenderModel.build(snapshot.cards, settings, snapshot.music, width, height, this)
             writer.println("widget=$id size=${width}x$height planCards=${plan.cards.size} planMusic=${plan.music != null} overflow=${plan.overflow}")
         }
+    }
+
+    internal fun isVisibleNotificationUser(sbn: StatusBarNotification): Boolean {
+        // Some platform notices, including Wi-Fi debugging, are posted for all users (USER_ALL = -1).
+        return sbn.user == android.os.Process.myUserHandle() ||
+            (sbn.userId == -1 && sbn.uid == android.os.Process.SYSTEM_UID)
+    }
+
+    internal fun isPassiveServiceNotification(notification: Notification, importance: Int): Boolean {
+        return notification.flags and Notification.FLAG_FOREGROUND_SERVICE != 0 &&
+            notification.category == Notification.CATEGORY_SERVICE &&
+            importance in NotificationManager.IMPORTANCE_MIN..NotificationManager.IMPORTANCE_LOW &&
+            notification.extras.getInt(Notification.EXTRA_PROGRESS_MAX) == 0 &&
+            !notification.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE)
     }
 
     internal fun isMediaNotification(notification: Notification): Boolean {
@@ -528,14 +548,17 @@ class NotificationListener : NotificationListenerService() {
                 latest?.let { it.dataMimeType?.startsWith("image/") == true && it.dataUri != null } == true)
         // The preview budget only limits large attachments. A sender's 64px avatar
         // is still needed when this notification appears late in the system list.
-        val senderImage = if (withSender) extractSenderImage(n, messages) else null
+        val compositeAvatar = if (withSender) groupConversationAvatar(n, messages) else null
+        val senderImage = compositeAvatar ?: if (withSender) extractSenderImage(n, messages) else null
         if (ongoing && title.isBlank() && body.isBlank() && !hasCustomContent) body = getString(R.string.localized_002)
         // Keep the app identity when custom content is hidden, unsupported or over budget.
         if (title.isBlank() && body.isBlank() && image == null && !hasCustomContent && !hiddenAttachment) return null
         return NotificationCard(sbn.key, sbn.packageName, appName, senderName, title, body, sbn.postTime,
             ongoing, image, senderImage,
             isCustomContent = hasCustomContent,
+            hasCompositeAvatar = compositeAvatar != null,
             groupCount = maxOf(1, n.number, messages.size),
+            reportedConversationCount = n.number.coerceAtLeast(1).takeIf { compositeAvatar != null },
             displayTime = n.`when`.takeIf { it > 0 && extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true) },
             conversationTitle = conversationTitle,
             isBigPicture = extras.getString("android.template") == Notification.BigPictureStyle::class.java.name)
@@ -602,6 +625,78 @@ class NotificationListener : NotificationListenerService() {
         return result.get()
     }
 
+    internal fun groupConversationAvatar(
+        notification: Notification,
+        messages: List<Notification.MessagingStyle.Message>
+    ): Bitmap? {
+        val extras = notification.extras
+        val bubbleIconType = notification.bubbleMetadata?.icon?.type
+        if (!extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION) ||
+            notification.getLargeIcon() != null ||
+            bubbleIconType == Icon.TYPE_BITMAP || bubbleIconType == Icon.TYPE_ADAPTIVE_BITMAP) {
+            return null
+        }
+        fun identity(person: android.app.Person): String? =
+            person.key ?: person.uri ?: person.name?.toString()
+
+        val user = extras.getParcelable(Notification.EXTRA_MESSAGING_PERSON, android.app.Person::class.java)
+        val seen = hashSetOf(user?.let(::identity))
+        val avatars = messages.asReversed().asSequence()
+            .mapNotNull { it.senderPerson }
+            .mapNotNull { person ->
+                val key = identity(person)
+                if (key in seen) return@mapNotNull null
+                val avatar = runCatching { drawableToAvatar(person.icon?.loadDrawable(this)) }.getOrNull()
+                if (avatar != null) seen.add(key)
+                avatar
+            }
+            .take(2)
+            .toList()
+        return try {
+            if (avatars.size == 2) drawConversationAvatar(notification, avatars[0], avatars[1])
+            else null
+        } finally {
+            avatars.forEach { it.recycle() }
+        }
+    }
+
+    private fun drawConversationAvatar(notification: Notification, latest: Bitmap, previous: Bitmap): Bitmap {
+        val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        fun drawPhoto(photo: Bitmap, x: Float, y: Float) {
+            val radius = 34f
+            paint.shader = BitmapShader(photo, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                setLocalMatrix(android.graphics.Matrix().apply {
+                    setScale(2f * radius / photo.width, 2f * radius / photo.height)
+                    postTranslate(x - radius, y - radius)
+                })
+            }
+            canvas.drawCircle(x, y, radius, paint)
+            paint.shader = null
+        }
+        drawPhoto(previous, 90f, 34f)
+        drawPhoto(latest, 34f, 90f)
+        val smallIcon = runCatching {
+            val icon = notification.smallIcon ?: return@runCatching null
+            // setSmallIcon(Int) can label a framework resource with the posting package.
+            if (icon.type == Icon.TYPE_RESOURCE && icon.resId ushr 24 == 0x01) {
+                resources.getDrawable(icon.resId, theme)
+            } else {
+                icon.loadDrawable(this)
+            }
+        }.getOrNull()
+        if (smallIcon != null) {
+            paint.color = if (notification.color == Notification.COLOR_DEFAULT) 0xFF356AEE.toInt()
+                else notification.color or android.graphics.Color.BLACK
+            canvas.drawCircle(98f, 98f, 30f, paint)
+            smallIcon.setTint(android.graphics.Color.WHITE)
+            smallIcon.setBounds(78, 78, 118, 118)
+            smallIcon.draw(canvas)
+        }
+        return bitmap
+    }
+
     @Suppress("DEPRECATION")
     private fun extractSenderImage(notification: Notification, messages: List<Notification.MessagingStyle.Message>): Bitmap? {
         // Some apps supply the conversation photo as a bitmap in the bubble metadata.
@@ -622,9 +717,14 @@ class NotificationListener : NotificationListenerService() {
                 }.getOrNull()?.let { return it }
             }
         }
+        val extras = notification.extras
+        if (extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)) {
+            notification.getLargeIcon()?.let { icon ->
+                runCatching { drawableToAvatar(icon.loadDrawable(this)) }.getOrNull()?.let { return it }
+            }
+        }
         val personIcon = messages.asReversed().firstNotNullOfOrNull { senderPersonIcon(it) }
         if (personIcon != null) drawableToAvatar(personIcon.loadDrawable(this))?.let { return it }
-        val extras = notification.extras
         // Prefer the normal notification icon used in its collapsed presentation; BIG is
         // intended for expanded BigPicture-style notifications and can look unlike LockStar.
         val largeIcon = notification.getLargeIcon()
@@ -634,7 +734,20 @@ class NotificationListener : NotificationListenerService() {
             is Bitmap -> scaleAvatar(largeIcon)
             is android.graphics.drawable.Icon -> drawableToAvatar(largeIcon.loadDrawable(this))
             else -> null
-        }
+        } ?: if (messages.isNotEmpty() && !extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)) {
+            nativeConversationPlaceholder()
+        } else null
+    }
+
+    private fun nativeConversationPlaceholder(): Bitmap? {
+        val drawable = runCatching {
+            val id = resources.getIdentifier("messaging_user", "drawable", "android")
+            if (id == 0) return@runCatching getDrawable(R.drawable.demo_person_avatar)
+            resources.getDrawable(id, theme).mutate().apply {
+                setTint(getColor(android.R.color.system_on_primary_container_light))
+            }
+        }.getOrNull()
+        return drawableToAvatar(drawable)
     }
 
     private fun drawableToAvatar(drawable: Drawable?, circular: Boolean = false): Bitmap? {

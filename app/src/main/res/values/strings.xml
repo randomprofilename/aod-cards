@@ -1,4 +1,8 @@
 <resources>
+    <string name="card_theme">Card theme</string>
+    <string name="card_theme_light">Light</string>
+    <string name="card_theme_dark">Dark</string>
+    <string name="card_theme_system">System</string>
     <string name="experimental_title">Experimental</string>
     <string name="experimental_expanded">Expanded</string>
     <string name="experimental_collapsed">Collapsed</string>

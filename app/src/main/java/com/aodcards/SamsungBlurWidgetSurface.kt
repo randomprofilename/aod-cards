@@ -61,7 +61,7 @@ internal object SamsungBlurWidgetSurface {
         val info = blur.builder.newInstance(0) // BLUR_MODE_WINDOW
         blur.setRadius.invoke(info, (44f * density).roundToInt())
         blur.setCornerRadius.invoke(info, CARD_BITMAP_HEIGHT / 2f)
-        blur.setColor.invoke(info, 0x80101620.toInt())
+        blur.setColor.invoke(info, settings.cardTheme.colorContext(context).getColor(R.color.notification_card_blur_fill))
         val blurInfo = blur.build.invoke(info)
         val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
             R.layout.widget_cards_blurred_tap_unlock else R.layout.widget_cards_blurred)

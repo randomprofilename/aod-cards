@@ -28,6 +28,12 @@ class SettingsRepository(context: Context) {
     var compactMode: Boolean
         get() = prefs.getBoolean("compact_mode", false)
         set(value) { prefs.edit().putBoolean("compact_mode", value).apply() }
+    var cardTheme: CardTheme
+        get() {
+            val stored = prefs.getString("card_theme", null)
+            return CardTheme.entries.firstOrNull { it.preference == stored } ?: CardTheme.SYSTEM
+        }
+        set(value) { prefs.edit().putString("card_theme", value.preference).apply() }
     var widgetScale: Int
         get() {
             val stored = prefs.getInt("widget_scale", 1)

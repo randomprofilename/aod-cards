@@ -1,4 +1,9 @@
 <resources>
+    <color name="notification_card_fill">#E4252525</color>
+    <color name="notification_card_blur_fill">#B3171719</color>
+    <color name="notification_card_text">#FFFAFAFC</color>
+    <color name="notification_card_secondary_text">#FFE7E7EB</color>
+    <color name="notification_card_muted_text">#FFCCCCD0</color>
     <color name="ui_nested_surface">#222225</color>
     <color name="ui_background">#000000</color>
     <color name="ui_surface">#171719</color>

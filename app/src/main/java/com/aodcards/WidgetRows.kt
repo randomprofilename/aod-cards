@@ -73,7 +73,7 @@ object WidgetRows {
     }
 
     fun notificationRow(context: Context, card: NotificationCard, prefs: SettingsRepository,
-        widgetScale: Float, widthDp: Int): RemoteViews {
+        widgetScale: Float, widthDp: Int, colorContext: Context = context): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_notification_row)
         views.setViewVisibility(R.id.card_shell, View.VISIBLE)
         val scale = if (card.isCustomContent && card.previewImage != null && prefs.customNotificationsEnabled)
@@ -88,9 +88,12 @@ object WidgetRows {
             showSender -> card.senderImage
             else -> appIcon
         }
+        views.setInt(R.id.avatar_main, "setBackgroundResource",
+            if (showSender && card.hasCompositeAvatar) android.R.color.transparent else R.drawable.avatar_circle)
         setImage(views, R.id.avatar_main, avatar)
-        views.setShown(R.id.app_icon_badge_frame, showSender)
-        setImage(views, R.id.app_icon_badge, if (showSender) appIcon else null)
+        val showAppBadge = showSender && !card.hasCompositeAvatar
+        views.setShown(R.id.app_icon_badge_frame, showAppBadge)
+        setImage(views, R.id.app_icon_badge, if (showAppBadge) appIcon else null)
         val thumbnail = if (isGrouped || card.isBigPicture) card.senderImage else null
         val usePhotoOutline = card.isBigPicture && !isGrouped
         val alreadyMasked = usePhotoOutline && thumbnail != null && thumbnail.hasAlpha() &&
@@ -121,16 +124,17 @@ object WidgetRows {
         val timePaint = android.text.TextPaint().apply {
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f * scale, metrics)
         }
-        fun badgeWidth(minimumDp: Float, textSp: Float): Float {
+        fun badgeWidth(minimumDp: Float, textSp: Float, count: Int): Float {
             val paint = android.text.TextPaint().apply {
                 textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, textSp * scale, metrics)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             }
             return maxOf(minimumDp * scale * metrics.density,
-                paint.measureText(card.groupCount.toString()) + 8f * scale * metrics.density)
+                paint.measureText(count.toString()) + 8f * scale * metrics.density)
         }
-        val inlineBadgeWidth = badgeWidth(18f, 11f)
-        val groupBadgeWidth = badgeWidth(22f, 12f)
+        val inlineCount = card.reportedConversationCount ?: card.groupCount
+        val inlineBadgeWidth = badgeWidth(18f, 11f, inlineCount)
+        val groupBadgeWidth = badgeWidth(22f, 12f, card.groupCount)
         val countPaint = android.text.TextPaint().apply {
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f * scale, metrics)
         }
@@ -141,7 +145,7 @@ object WidgetRows {
         val thumbnailEndInset = if (card.isBigPicture && !isGrouped && thumbnail != null) 20f else 0f
         val thumbnailReserve = if (thumbnail != null) (44f + thumbnailEndInset) * scale * metrics.density else 0f
         val countReserve = thumbnailReserve + if (isGrouped) 8f * scale * metrics.density + countWidth
-            else if (card.groupCount > 1 && !card.isOngoingGroup) inlineBadgeWidth + 6f * scale * metrics.density else 0f
+            else if (inlineCount > 1 && !card.isOngoingGroup) inlineBadgeWidth + 6f * scale * metrics.density else 0f
         val compact = widthDp < 300
         val insetPx = notificationInsetPx(context, widgetScale)
         val reservedDp = (4f + if (compact) 20f else 28f) * widgetScale +
@@ -152,8 +156,8 @@ object WidgetRows {
         views.setShown(R.id.card_header, !card.isOngoingGroup && !customRow)
         views.setTextViewText(R.id.card_group_badge, card.groupCount.toString())
         views.setShown(R.id.card_group_badge, card.isOngoingGroup)
-        val showInlineCount = card.groupCount > 1 && !card.isOngoingGroup && !isGrouped
-        views.setTextViewText(R.id.card_author_count, if (showInlineCount) card.groupCount.toString() else "")
+        val showInlineCount = inlineCount > 1 && !card.isOngoingGroup && !isGrouped
+        views.setTextViewText(R.id.card_author_count, if (showInlineCount) inlineCount.toString() else "")
         views.setShown(R.id.card_author_count, showInlineCount)
         views.setViewVisibility(R.id.avatar_container, if (card.isOngoingGroup || hideAppIcon) View.GONE else View.VISIBLE)
         val title = if (card.conversationTitle != null) sender.orEmpty() else card.title
@@ -177,7 +181,17 @@ object WidgetRows {
         setImage(views, R.id.card_image, card.previewImage)
         views.setInt(R.id.card_text, "setMaxLines", bodyLines)
         views.setInt(R.id.card_shell, "setBackgroundResource", surfaceForScale(widgetScale))
-        views.setColorStateList(R.id.card_shell, "setBackgroundTintList", ColorStateList.valueOf(0xE4252525.toInt()))
+        views.setColorStateList(R.id.card_shell, "setBackgroundTintList",
+            ColorStateList.valueOf(colorContext.getColor(R.color.notification_card_fill)))
+        val primary = colorContext.getColor(R.color.notification_card_text)
+        val muted = colorContext.getColor(R.color.notification_card_muted_text)
+        views.setTextColor(R.id.app_name, primary)
+        views.setTextColor(R.id.card_title, primary)
+        views.setTextColor(R.id.card_author_count, primary)
+        views.setTextColor(R.id.card_group_badge, primary)
+        views.setTextColor(R.id.card_time, muted)
+        views.setTextColor(R.id.card_group_count_right, muted)
+        views.setTextColor(R.id.card_text, colorContext.getColor(R.color.notification_card_secondary_text))
         applyCardScale(context, views, scale, compact, widgetScale)
         views.setViewLayoutMargin(R.id.card_group_thumbnail, RemoteViews.MARGIN_END,
             thumbnailEndInset * scale, TypedValue.COMPLEX_UNIT_DIP)

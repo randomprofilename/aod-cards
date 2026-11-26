@@ -13,8 +13,7 @@ object CardGrouper {
         }
         return (regular + ongoingCards)
             .sortedWith(
-                compareByDescending<NotificationCard> { it.ongoing || it.isOngoingGroup }
-                    .thenBy { it.systemRank }
+                compareBy<NotificationCard> { it.systemRank }
                     .thenByDescending { it.postTime }
             )
     }
@@ -31,8 +30,10 @@ object CardGrouper {
                 // that summary, but the children still carry a valid system group key.
                 children.groupBy { it.ongoing }.values.forEach { members ->
                     val newest = withSenderImage(members)
+                    val count = members.sumOf { it.groupCount.coerceAtLeast(1) }
                     result += if (members.size == 1) newest else newest.copy(
-                        groupCount = members.sumOf { it.groupCount.coerceAtLeast(1) },
+                        groupCount = count,
+                        reportedConversationCount = null,
                         systemRank = members.minOf { it.systemRank },
                         isCollapsedGroup = !newest.isConversation
                     )
@@ -45,8 +46,10 @@ object CardGrouper {
                 // Keep mixed groups separate so hiding ongoing items cannot hide messages.
                 children.groupBy { it.ongoing }.values.forEach { members ->
                     val newest = withSenderImage(members)
+                    val count = members.sumOf { it.groupCount.coerceAtLeast(1) }
                     result += newest.copy(
-                        groupCount = members.sumOf { it.groupCount.coerceAtLeast(1) },
+                        groupCount = count,
+                        reportedConversationCount = newest.reportedConversationCount.takeIf { members.size == 1 },
                         isCollapsedGroup = members.size > 1 && !newest.isConversation,
                         isSystemGroupSummary = false,
                         systemRank = minOf(summary.systemRank, members.minOf { it.systemRank })
@@ -63,10 +66,10 @@ object CardGrouper {
     private fun withSenderImage(members: List<NotificationCard>): NotificationCard {
         val newest = members.maxBy { it.postTime }
         if (newest.senderImage != null || newest.senderName.isNullOrBlank()) return newest
-        val image = members.asSequence()
+        val donor = members.asSequence()
             .filter { it.senderName == newest.senderName && it.senderImage != null }
-            .maxByOrNull { it.postTime }?.senderImage
-        return if (image == null) newest else newest.copy(senderImage = image)
+            .maxByOrNull { it.postTime } ?: return newest
+        return newest.copy(senderImage = donor.senderImage, hasCompositeAvatar = donor.hasCompositeAvatar)
     }
 
     fun groupOngoing(cards: List<NotificationCard>): NotificationCard? {
@@ -86,6 +89,7 @@ object CardGrouper {
             ongoing = true,
             previewImage = null,
             senderImage = null,
+            hasCompositeAvatar = false,
             groupCount = sorted.size,
             isOngoingGroup = true,
             systemRank = sorted.minOf { it.systemRank }
@@ -95,9 +99,12 @@ object CardGrouper {
 
 }
 
-/** Preserve the app's conversation identity even when the system bundles the app. */
+/** Honor app-defined groups and keep conversations distinct in system auto-groups. */
 object NotificationGrouping {
-    fun groupKey(isConversation: Boolean, shortcutId: String?, systemGroup: String?, isSystemGroup: Boolean): String? =
-        if (isConversation) shortcutId?.takeIf { it.isNotBlank() }?.let { "conversation:$it" }
-        else systemGroup?.takeIf { isSystemGroup && it.isNotBlank() }
+    fun groupKey(isConversation: Boolean, shortcutId: String?, systemGroup: String?,
+        isSystemGroup: Boolean, appGroup: String? = null): String? {
+        if (!appGroup.isNullOrBlank()) return "app-group:$appGroup"
+        if (isConversation) return shortcutId?.takeIf { it.isNotBlank() }?.let { "conversation:$it" }
+        return systemGroup?.takeIf { isSystemGroup && it.isNotBlank() }
+    }
 }

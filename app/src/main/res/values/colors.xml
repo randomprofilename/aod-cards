@@ -1,4 +1,10 @@
 <resources>
+    <color name="notification_card_fill">#FFFFFFFF</color>
+    <!-- One UI SystemUI: notification_material_background_color in light mode. -->
+    <color name="notification_card_blur_fill">#8CFFFFFF</color>
+    <color name="notification_card_text">#FF000000</color>
+    <color name="notification_card_secondary_text">@color/notification_card_text</color>
+    <color name="notification_card_muted_text">@color/notification_card_text</color>
     <color name="ui_nested_surface">#F5F5F8</color>
     <color name="ic_launcher_background">#030B24</color>
     <color name="ui_background">#F2F2F5</color>

@@ -521,6 +521,15 @@ class MainActivity : Activity() {
             NotificationListener.forceRefresh(this)
         }
         addSeparator(sizeCard)
+        val themes = CardTheme.entries
+        addSegmentedChoices(sizeCard, getString(R.string.card_theme),
+            themes.map { SegmentedChoice(ChoiceGlyph.THEME, it.ordinal, getString(it.label)) },
+            settings.cardTheme.ordinal) {
+            settings.cardTheme = themes[it]
+            renderPreview()
+            updateWidget()
+        }
+        addSeparator(sizeCard)
         lineChoices = addSegmentedChoices(sizeCard, getString(R.string.localized_042), listOf(SegmentedChoice(ChoiceGlyph.TEXT_LINES, 2, getString(R.string.localized_043)), SegmentedChoice(ChoiceGlyph.TEXT_LINES, 3, getString(R.string.localized_044))), settings.maxTextLines - 2) {
             settings.maxTextLines = it + 2
             renderPreview()
@@ -830,7 +839,7 @@ class MainActivity : Activity() {
         Toast.makeText(this, R.string.lockstar_unavailable, Toast.LENGTH_LONG).show()
     }
 
-    private enum class ChoiceGlyph { TEXT_LINES, BADGE_POSITION, ONGOING, SCALE }
+    private enum class ChoiceGlyph { TEXT_LINES, BADGE_POSITION, ONGOING, SCALE, THEME }
     private data class SegmentedChoice(val glyph: ChoiceGlyph, val index: Int, val label: String)
 
     private inner class ChoiceIcon(
@@ -856,6 +865,33 @@ class MainActivity : Activity() {
             paint.style = Paint.Style.STROKE
 
             when (kind) {
+                ChoiceGlyph.THEME -> when (CardTheme.entries[index]) {
+                    CardTheme.LIGHT -> {
+                        canvas.drawCircle(cx, cy, 4f * d, paint)
+                        for (ray in 0 until 8) {
+                            canvas.save()
+                            canvas.rotate(ray * 45f, cx, cy)
+                            canvas.drawLine(cx, cy - 7f * d, cx, cy - 9f * d, paint)
+                            canvas.restore()
+                        }
+                    }
+                    CardTheme.DARK -> {
+                        val moon = android.graphics.Path().apply {
+                            moveTo(cx + 2f * d, cy - 8f * d)
+                            cubicTo(cx - 12f * d, cy - 8f * d, cx - 12f * d, cy + 9f * d, cx, cy + 8f * d)
+                            quadTo(cx + 6f * d, cy + 8f * d, cx + 8f * d, cy + 3f * d)
+                            quadTo(cx - 4f * d, cy + 4f * d, cx + 2f * d, cy - 8f * d)
+                            close()
+                        }
+                        canvas.drawPath(moon, paint)
+                    }
+                    CardTheme.SYSTEM -> {
+                        canvas.drawRoundRect(cx - 9f * d, cy - 8f * d, cx + 9f * d, cy + 4f * d,
+                            2f * d, 2f * d, paint)
+                        canvas.drawLine(cx, cy + 4f * d, cx, cy + 8f * d, paint)
+                        canvas.drawLine(cx - 4f * d, cy + 8f * d, cx + 4f * d, cy + 8f * d, paint)
+                    }
+                }
                 ChoiceGlyph.SCALE -> {
                     val sizes = mapOf(3 to (8f to 9f), 0 to (11f to 12f), 1 to (15f to 16f), 2 to (18f to 20f))
                     val (w, h) = sizes[index.coerceIn(0, 3)] ?: (15f to 16f)
