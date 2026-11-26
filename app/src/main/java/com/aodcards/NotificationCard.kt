@@ -23,5 +23,7 @@ data class NotificationCard(
     val displayTime: Long? = postTime,
     val lockscreenVisibility: Int = android.app.Notification.VISIBILITY_PRIVATE,
     val isCustomContent: Boolean = false,
-    val lockscreenVisibilityOverride: Int = android.service.notification.NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE
+    val lockscreenVisibilityOverride: Int = android.service.notification.NotificationListenerService.Ranking.VISIBILITY_NO_OVERRIDE,
+    val conversationTitle: String? = null,
+    val isBigPicture: Boolean = false
 )

@@ -25,16 +25,15 @@ data class WidgetRenderModel(
             val visible = if (settings.contentMode == 2)
                 prepared.distinctBy { it.packageName to it.isOngoingGroup } else prepared
             val safeCards = visible.map { card ->
-                when (settings.contentMode) {
-                    1 -> card.copy(title = "", text = "", previewImage = null,
-                        isOngoingGroup = false,
-                        appName = if (card.isOngoingGroup) context.getString(R.string.localized_001) else card.appName)
-                    2 -> card.copy(senderName = null, senderImage = null, title = "", text = "", previewImage = null,
-                        groupCount = 1, isCollapsedGroup = false,
-                        isOngoingGroup = false,
-                        appName = if (card.isOngoingGroup) context.getString(R.string.localized_001) else card.appName)
-                    else -> card
-                }.let { if (settings.compactMode) it.copy(senderImage = null, previewImage = null) else it }
+                val mode = settings.contentMode
+                val redacted = NotificationPrivacy.redact(card, mode)
+                val displayed = if (mode == 1 || mode == 2) redacted.copy(
+                    groupCount = if (mode == 2) 1 else card.groupCount,
+                    isCollapsedGroup = mode == 1 && card.isCollapsedGroup,
+                    isOngoingGroup = false,
+                    appName = if (card.isOngoingGroup) context.getString(R.string.localized_001) else card.appName
+                ) else redacted
+                displayed.let { if (settings.compactMode) it.copy(senderImage = null, previewImage = null) else it }
                     .let { if (it.isCustomContent && !settings.customNotificationsEnabled) it.copy(previewImage = null) else it }.let { safe ->
                     val bytes = (safe.previewImage?.allocationByteCount ?: 0) + (safe.senderImage?.allocationByteCount ?: 0)
                     if (imageBytes + bytes > 2 * 1024 * 1024) safe.copy(previewImage = null, senderImage = null)

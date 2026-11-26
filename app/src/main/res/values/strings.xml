@@ -142,7 +142,7 @@
     <string name="localized_079" translatable="false">Calendar</string>
     <string name="localized_080" translatable="false">Team meeting</string>
     <string name="localized_081" translatable="false">Starts in 10 minutes.</string>
-    <string name="localized_082" translatable="false">Music · Daft Punk — One More Time\nNavigation · route active\nWatch · connected</string>
+    <string name="localized_082" translatable="false">Timer · running\nNavigation · route active\nWatch · connected</string>
     <string name="localized_083">Blocked</string>
     <string name="localized_084">Allowed</string>
     <string name="localized_085">Current track artwork</string>

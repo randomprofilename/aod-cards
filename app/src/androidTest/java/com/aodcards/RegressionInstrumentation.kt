@@ -856,6 +856,16 @@ class RegressionInstrumentation : Instrumentation() {
             check(ordinary.text.toString() == messages)
         }
         settings.maxTextLines = 2
+        val chat = card("group-chat").copy(
+            senderName = "Alex", conversationTitle = "Team channel", title = "",
+            text = "Latest message in the group chat", isConversation = true
+        )
+        val preview = WidgetRenderer.createViews(isolated, listOf(chat), settings, null, 1f, 360, 1000)
+            .apply(isolated, FrameLayout(isolated))
+        check(preview.findViewById<TextView>(R.id.app_name).text.toString() == "Team channel")
+        check(preview.findViewById<TextView>(R.id.card_title).text.toString() == "Alex")
+        check(preview.findViewById<TextView>(R.id.card_text).maxLines == 1)
+        check(NotificationPrivacy.redact(chat, 1).conversationTitle == null)
     }
 
     private fun checkNavigationBackdrop(activity: Activity) {
@@ -1141,9 +1151,14 @@ class RegressionInstrumentation : Instrumentation() {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setCategory(android.app.Notification.CATEGORY_TRANSPORT).build()
         val listener = NotificationListener()
-        check(listener.hideMediaNotification(mediaNotification, true))
-        check(!listener.hideMediaNotification(mediaNotification, false))
-        check(!listener.hideMediaNotification(android.app.Notification(), true))
+        check(listener.isMediaNotification(mediaNotification))
+        check(!listener.isMediaNotification(android.app.Notification()))
+        settings.musicPillEnabled = false
+        for (paused in listOf(false, true)) {
+            mediaHost.updateAppWidget(views(cards, music.copy(paused = paused)))
+            check(mediaHost.findViewById<View>(R.id.music_pill).visibility == View.GONE)
+        }
+        settings.musicPillEnabled = true
         // Music and ordinary cards must share both horizontal edges at each size.
         for (compact in listOf(false, true)) {
             settings.compactMode = compact
@@ -1158,6 +1173,14 @@ class RegressionInstrumentation : Instrumentation() {
                 geometry.layout(0, 0, widthPx, 759)
                 val pill = geometry.findViewById<View>(R.id.music_pill)
                 val shell = geometry.findViewById<View>(R.id.card_shell)
+                val panel = geometry.findViewById<android.view.ViewGroup>(R.id.widget_notification_container)
+                val cardBounds = android.graphics.Rect(0, 0, shell.width, shell.height)
+                panel.offsetDescendantRectToMyCoords(shell, cardBounds)
+                val inset = (8f * scale * isolated.resources.displayMetrics.density + .5f).toInt()
+                check(cardBounds.left == inset && cardBounds.top == inset &&
+                    panel.width - cardBounds.right == inset && panel.height - cardBounds.bottom == inset) {
+                    "Notification panel insets differ: compact=$compact size=$size bounds=$cardBounds"
+                }
                 check(pill.width == shell.width && pill.left == shell.left) {
                     "Music width differs from notification width: compact=$compact size=$size"
                 }
@@ -1343,6 +1366,58 @@ class RegressionInstrumentation : Instrumentation() {
             check(tapViews.layoutId != intrinsicViews(false).layoutId)
             check(SamsungWidgetSurface.create(isolated, settings, null, Int.MAX_VALUE, 289) == null)
             drawableFrame.recycle()
+            // The panel cannot fit this height, so even a supported blur API must use the bitmap path.
+            val cramped = WidgetRenderer.createLiveViews(isolated, settings, 1f, 398, 1,
+                false, surfacePlan, useFixedSurface = true, useSamsungBlur = true)
+            check(cramped.layoutId == intrinsicViews(false).layoutId)
+            if (SamsungBlurWidgetSurface.available) {
+                val blurPlan = WidgetRenderModel(cards.take(2), music, 2)
+                val blurViews = WidgetRenderer.createLiveViews(isolated, settings, 1f, 398, 289,
+                    false, blurPlan, useFixedSurface = true, useSamsungBlur = true)
+                check(blurViews.layoutId == R.layout.widget_cards_blurred)
+                val blurred = blurViews.apply(isolated, FrameLayout(isolated)) as FrameLayout
+                val height = blurred.layoutParams.height
+                val cardCount = blurPlan.cards.size
+                check(blurred.childCount == cardCount + 2)
+                val panel = blurred.getChildAt(0)
+                val musicBitmap = blurred.getChildAt(cardCount)
+                val overflowBitmap = blurred.getChildAt(cardCount + 1)
+                // Apply the bounds animator's final values without a host measure/layout pass.
+                blurred.right = SamsungWidgetSurface.VIEWPORT
+                blurred.bottom = SamsungWidgetSurface.VIEWPORT
+                for (index in 0 until blurred.childCount) {
+                    val child = blurred.getChildAt(index) as android.widget.CheckBox
+                    child.right = SamsungBlurWidgetSurface.BITMAP_WIDTH
+                    child.bottom = if (index < cardCount) SamsungBlurWidgetSurface.CARD_BITMAP_HEIGHT
+                    else SamsungBlurWidgetSurface.BITMAP_HEIGHT
+                    val layer = checkNotNull(child.buttonDrawable)
+                    check(layer.intrinsicWidth == child.width && layer.intrinsicHeight == child.height)
+                }
+                check(panel.y > 0 && panel.y + panel.height * panel.scaleY < height)
+                check(musicBitmap.y + musicBitmap.height * musicBitmap.scaleY < panel.y)
+                check(panel.y + panel.height * panel.scaleY < overflowBitmap.y)
+                val unmeasured = Bitmap.createBitmap(recoveryWidth, recoveryHeight, Bitmap.Config.ARGB_8888)
+                blurred.draw(Canvas(unmeasured))
+                val pixels = IntArray(unmeasured.width * unmeasured.height)
+                unmeasured.getPixels(pixels, 0, unmeasured.width, 0, 0, unmeasured.width, unmeasured.height)
+                check(pixels.any { it ushr 24 != 0 }) { "Blur surface lost bitmap content without layout" }
+                unmeasured.recycle()
+                val cardsOnly = WidgetRenderer.createLiveViews(isolated, settings, 1f, 398, 289,
+                    false, blurPlan.copy(music = null, overflow = 0), useFixedSurface = true, useSamsungBlur = true)
+                cardsOnly.reapply(isolated, blurred)
+                check(blurred.childCount == cardCount && blurred.getChildAt(0) === panel)
+                blurViews.reapply(isolated, blurred)
+                check(blurred.childCount == cardCount + 2 && blurred.getChildAt(0) === panel)
+                val hiddenViews = WidgetRenderer.createLiveViews(isolated, settings, 1f, 398, 289,
+                    true, blurPlan, useFixedSurface = true, useSamsungBlur = true)
+                check(hiddenViews.layoutId != blurViews.layoutId)
+            } else {
+                val fallback = WidgetRenderer.createLiveViews(isolated, settings, 1f, 398, 289,
+                    false, surfacePlan, useFixedSurface = true, useSamsungBlur = true)
+                check(fallback.layoutId == intrinsicViews(false).layoutId)
+                val button = fallback.apply(isolated, FrameLayout(isolated)) as android.widget.CheckBox
+                check(button.buttonDrawable != null)
+            }
         }
         val root = views(cards, music).apply(isolated, FrameLayout(isolated))
         val content = root.findViewById<android.view.ViewGroup>(R.id.widget_content)
@@ -1529,9 +1604,11 @@ class RegressionInstrumentation : Instrumentation() {
             settings.contentMode = 0
             val views = WidgetRenderer.createViews(isolated, listOf(late), settings, null, 1f, 360, 265)
             val root = views.apply(isolated, FrameLayout(isolated))
-            check(root.findViewById<View>(R.id.app_icon_badge_frame).visibility == View.VISIBLE)
-            val drawable = root.findViewById<android.widget.ImageView>(R.id.avatar_main).drawable as android.graphics.drawable.BitmapDrawable
+            check(root.findViewById<View>(R.id.app_icon_badge_frame).visibility == View.GONE)
+            check(root.findViewById<View>(R.id.card_group_thumbnail).visibility == View.VISIBLE)
+            val drawable = root.findViewById<android.widget.ImageView>(R.id.card_group_thumbnail).drawable as android.graphics.drawable.BitmapDrawable
             check(drawable.bitmap.getPixel(32, 32) == android.graphics.Color.MAGENTA)
+            check(drawable.bitmap.getPixel(0, 0) == android.graphics.Color.TRANSPARENT)
 
             // Telegram can deliver multiple messages as one MessagingStyle
             // notification. The badge counts messages, not Android records.
@@ -1618,6 +1695,7 @@ class RegressionInstrumentation : Instrumentation() {
                 settings.widgetScale = size
                 val scale = WidgetRows.scaleFactor(size)
                 val track = if (withMusic) MusicTrack("player", "Track", "Author", null) else null
+                val (ordered, preparedMusic) = WidgetRenderModel.prepare(items, settings, track, context)
                 val plan = WidgetRenderModel.build(items, settings, track, 356, height, context)
                 fun measured(views: android.widget.RemoteViews): Int {
                     val root = views.apply(context, FrameLayout(context))
@@ -1630,13 +1708,14 @@ class RegressionInstrumentation : Instrumentation() {
                 check(measured(views) <= available) { "Widget clips: font=$fontScale size=$size height=$height music=$withMusic" }
                 if (plan.cards.size < items.size) {
                     val nextCount = plan.cards.size + 1
-                    val next = WidgetRenderer.createViews(context, items.take(nextCount), settings, track, scale, 356, 4000)
-                    if (nextCount < items.size) {
-                        next.setViewVisibility(R.id.widget_overflow_row, View.VISIBLE)
-                        next.setViewVisibility(R.id.widget_overflow_center, View.VISIBLE)
-                        next.setTextViewText(R.id.widget_overflow_center, "+1")
+                    val nextPlan = WidgetRenderModel(ordered.take(nextCount), preparedMusic, ordered.size - nextCount)
+                    val next = WidgetRenderer.createViews(context, nextPlan.cards, settings, preparedMusic, scale,
+                        356, 4000, plan = nextPlan)
+                    val nextHeight = measured(next)
+                    check(nextHeight > available) {
+                        "A complete extra card could fit: font=$fontScale size=$size height=$height music=$withMusic " +
+                            "nextCount=$nextCount measured=$nextHeight available=$available"
                     }
-                    check(measured(next) > available) { "A complete extra card could fit: font=$fontScale size=$size height=$height music=$withMusic" }
                 }
             }
         }

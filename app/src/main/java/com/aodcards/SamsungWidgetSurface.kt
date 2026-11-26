@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
 internal object SamsungWidgetSurface {
     const val VIEWPORT = 4096
     private const val MAX_PIXELS = 4L * 1024 * 1024
-    private val boundsAnimator by lazy {
+    internal val boundsAnimator by lazy {
         runCatching {
             RemoteViews::class.java.getMethod("semSetViewObjectAnimator",
                 Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
@@ -18,13 +18,16 @@ internal object SamsungWidgetSurface {
     }
     val available: Boolean get() = boundsAnimator != null
 
+    fun supportsSize(width: Int, height: Int) = width in 1..VIEWPORT && height in 1..VIEWPORT &&
+        width.toLong() * height <= MAX_PIXELS
+
     fun create(context: Context, settings: SettingsRepository, frame: Bitmap?,
         widthDp: Int, heightDp: Int, editorPreview: Boolean = false): RemoteViews? {
         val animate = boundsAnimator ?: return null
         val density = context.resources.displayMetrics.density
         val width = (widthDp * density).roundToInt()
         val height = (heightDp * density).roundToInt()
-        if (width !in 1..VIEWPORT || height !in 1..VIEWPORT || width.toLong() * height > MAX_PIXELS) return null
+        if (!supportsSize(width, height)) return null
         val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
             R.layout.widget_cards_intrinsic_tap_unlock else R.layout.widget_cards_intrinsic)
         // The editor measures a new, empty screen-on widget before supplying size

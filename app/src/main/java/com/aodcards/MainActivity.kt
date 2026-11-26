@@ -1230,12 +1230,12 @@ class MainActivity : Activity() {
         )
         when (settings.ongoingMode) {
             0 -> cards.add(0, NotificationCard(
-                key = "example-ongoing", packageName = "com.spotify.music", appName = "Spotify",
-                senderName = null, title = "Daft Punk", text = "One More Time",
+                key = "example-ongoing", packageName = "com.google.android.apps.maps", appName = "Maps",
+                senderName = null, title = "Navigation", text = "Route active",
                 postTime = now - 300_000, ongoing = true, previewImage = null, senderImage = null
             ))
             2 -> cards.add(0, NotificationCard(
-                key = "example-ongoing-group", packageName = "com.spotify.music", appName = "Spotify",
+                key = "example-ongoing-group", packageName = "com.google.android.apps.maps", appName = "Maps",
                 senderName = null, title = "", text = getString(R.string.localized_082),
                 postTime = now - 300_000, ongoing = true, previewImage = null, senderImage = null,
                 groupCount = 4, isOngoingGroup = true

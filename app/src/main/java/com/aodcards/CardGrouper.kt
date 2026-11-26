@@ -80,6 +80,7 @@ object CardGrouper {
         return newest.copy(
             appName = "",
             senderName = null,
+            conversationTitle = null,
             title = "",
             text = summaries.joinToString("\n"),
             ongoing = true,

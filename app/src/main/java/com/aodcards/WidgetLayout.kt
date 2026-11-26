@@ -38,9 +38,12 @@ object WidgetLayout {
         fun measure(view: View): Int {
             measurementCount++
             view.forceLayout()
-            view.measure(View.MeasureSpec.makeMeasureSpec(contentWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
             val margins = view.layoutParams as? ViewGroup.MarginLayoutParams
+            val explicitHeight = margins?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT
+            val heightSpec = if (explicitHeight >= 0)
+                View.MeasureSpec.makeMeasureSpec(explicitHeight, View.MeasureSpec.EXACTLY)
+            else View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            view.measure(View.MeasureSpec.makeMeasureSpec(contentWidth, View.MeasureSpec.EXACTLY), heightSpec)
             return view.measuredHeight + (margins?.topMargin ?: 0) + (margins?.bottomMargin ?: 0)
         }
         // Reuse one inflated row; every card uses the same template and dimensions.
@@ -50,9 +53,7 @@ object WidgetLayout {
                 listOf(if (card.previewImage != null) 1 else 0, if (card.senderImage != null) 1 else 0,
                     if (card.isCustomContent) card.previewImage?.width ?: 0 else 0,
                     if (card.isCustomContent) card.previewImage?.height ?: 0 else 0)) {
-                val views = RemoteViews(context.packageName, R.layout.widget_notification_row)
-                views.setViewVisibility(R.id.card_shell, View.VISIBLE)
-                WidgetRows.apply(context, views, card, WidgetRows.notificationRow, scale, width)
+                val views = WidgetRows.notificationRow(context, card, settings, scale, width)
                 if (row == null) row = views.apply(context, parent) else views.reapply(context, row)
                 measure(row!!)
             }
@@ -62,14 +63,14 @@ object WidgetLayout {
             WidgetRows.applyMusic(context, views, music, scale, width)
             measure(views.apply(context, parent))
         }
-        val available = px(height.toFloat()) - 2 * rootPadding - musicHeight
+        // Each measured row already includes its lower margin, including the last row.
+        val panelInset = WidgetRows.notificationInsetPx(context, scale)
+        val available = px(height.toFloat()) - 2 * rootPadding - musicHeight - panelInset
         val needsOverflow = cards.size > limit || rowHeights.sum() > available
-        val overflowHeight = if (!needsOverflow) 0 else cached("overflow:${settings.overflowBadgePosition}:${cards.sumOf { it.groupCount.coerceAtLeast(1) }}") {
+        val totalCount = cards.sumOf { it.groupCount.coerceAtLeast(1) }
+        val overflowHeight = if (!needsOverflow) 0 else cached("overflow:${settings.overflowBadgePosition}:$totalCount") {
             val views = RemoteViews(context.packageName, R.layout.widget_overflow)
-            WidgetRows.applyOverflowScale(context, views, scale)
-            val badgeId = listOf(R.id.widget_overflow_left, R.id.widget_overflow_center, R.id.widget_overflow_right)[settings.overflowBadgePosition]
-            views.setViewVisibility(badgeId, View.VISIBLE)
-            views.setTextViewText(badgeId, "+${cards.sumOf { it.groupCount.coerceAtLeast(1) }}")
+            WidgetRows.applyOverflow(context, views, scale, totalCount, settings.overflowBadgePosition)
             measure(views.apply(context, parent))
         }
         var used = 0

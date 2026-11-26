@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
@@ -49,6 +50,7 @@ class AodCardsWidgetProvider : AppWidgetProvider() {
                 val settings = SettingsRepository(context)
                 val screenInteractive = NotificationListener.isScreenInteractive(context)
                 val useFixedSurface = usesFixedSurface(context, settings)
+                val useSamsungBlur = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 val hasAccess = CardState.hasAccess(context)
                 val privacy = NotificationPrivacy.read(context)
                 val snapshot = if (hasAccess) privacy.cards(NotificationListener.snapshot(), settings) else emptyList()
@@ -67,9 +69,17 @@ class AodCardsWidgetProvider : AppWidgetProvider() {
                         // A full replacement clears secrets from the host on visibility changes.
                         if (!force && previous?.key == key && hidden == previous.hidden) return@forEach
                         val plan = WidgetRenderModel.build(cards, settings, music, width, height, context)
-                        val views = WidgetRenderer.createLiveViews(context, settings, scale, width, height,
-                            screenInteractive, plan, useFixedSurface)
-                        manager.updateAppWidget(widgetId, views)
+                        fun liveViews(blur: Boolean) = WidgetRenderer.createLiveViews(context, settings, scale,
+                            width, height, screenInteractive, plan, useFixedSurface, useSamsungBlur = blur)
+                        val views = liveViews(useSamsungBlur)
+                        try {
+                            manager.updateAppWidget(widgetId, views)
+                        } catch (e: RuntimeException) {
+                            if (views.layoutId != R.layout.widget_cards_blurred &&
+                                views.layoutId != R.layout.widget_cards_blurred_tap_unlock) throw e
+                            Log.w("AODCards", "Could not publish blurred widget $widgetId; using bitmap surface", e)
+                            manager.updateAppWidget(widgetId, liveViews(false))
+                        }
                         rendered.put(widgetId, Rendered(key, hidden, plan.overflow > 0))
                     } catch (e: Exception) {
                         Log.w("AODCards", "Could not render widget instance $widgetId", e)

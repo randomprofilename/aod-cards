@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.util.TypedValue
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.RemoteViews
 import kotlin.math.roundToInt
@@ -31,13 +32,24 @@ object WidgetRenderer {
 
     internal fun createLiveViews(context: Context, settings: SettingsRepository, scale: Float,
         width: Int, height: Int, screenInteractive: Boolean, plan: WidgetRenderModel,
-        useFixedSurface: Boolean, useSamsungBoundsSurface: Boolean = true): RemoteViews {
+        useFixedSurface: Boolean, useSamsungBoundsSurface: Boolean = true,
+        useSamsungBlur: Boolean = false): RemoteViews {
         if (useFixedSurface) {
             val hidden = screenInteractive && !settings.showWhenScreenOn
+            val empty = hidden || plan.cards.isEmpty() && plan.music == null && plan.overflow == 0
+            val content by lazy {
+                createViews(context, plan.cards, settings, plan.music, scale, width, height, plan = plan)
+            }
+            val frame by lazy { if (empty) null else drawSurface(context, content, width, height) }
             if (useSamsungBoundsSurface && SamsungWidgetSurface.available) {
-                val empty = hidden || plan.cards.isEmpty() && plan.music == null && plan.overflow == 0
-                val frame = if (empty) null else drawSurface(context,
-                    createViews(context, plan.cards, settings, plan.music, scale, width, height, plan = plan), width, height)
+                if (!empty && useSamsungBlur && plan.cards.isNotEmpty() &&
+                    SamsungBlurWidgetSurface.available) {
+                    runCatching {
+                        val root = layoutSurface(context, content, width, height)
+                        SamsungBlurWidgetSurface.create(context, settings, root, plan.music != null, plan.overflow > 0)
+                    }.onFailure { android.util.Log.w("AODCards", "Could not build per-card blur", it) }
+                        .getOrNull()?.let { return it }
+                }
                 SamsungWidgetSurface.create(context, settings, frame, width, height, editorPreview = hidden)?.let { return it }
             }
             // LockStar can stop laying out new children after folding. Mount the image
@@ -48,13 +60,9 @@ object WidgetRenderer {
                     setOnClickPendingIntent(R.id.widget_root, UnlockActivity.pendingIntent(context))
                 }
                 LockStarLauncher.bind(context, this)
-                val hidden = screenInteractive && !settings.showWhenScreenOn
-                if (hidden || (plan.cards.isEmpty() && plan.music == null && plan.overflow == 0)) {
-                    setImageViewResource(R.id.widget_surface, R.drawable.widget_surface_blank)
-                } else {
-                    val content = createViews(context, plan.cards, settings, plan.music, scale, width, height, plan = plan)
-                    setImageViewBitmap(R.id.widget_surface, drawSurface(context, content, width, height))
-                }
+                val bitmap = frame
+                if (bitmap == null) setImageViewResource(R.id.widget_surface, R.drawable.widget_surface_blank)
+                else setImageViewBitmap(R.id.widget_surface, bitmap)
             }
             // Samsung's host explicitly remeasures its child in onLayout when a
             // size variant changes. The fallback is selected before host bounds
@@ -73,19 +81,24 @@ object WidgetRenderer {
         }
     }
 
-    private fun drawSurface(context: Context, views: RemoteViews, width: Int, height: Int): Bitmap {
+    private fun layoutSurface(context: Context, views: RemoteViews, width: Int, height: Int): ViewGroup {
         val density = context.resources.displayMetrics.density
         val widthPx = (width * density).roundToInt().coerceAtLeast(1)
         val heightPx = (height * density).roundToInt().coerceAtLeast(1)
-        val root = views.apply(context, FrameLayout(context))
+        val root = views.apply(context, FrameLayout(context)) as ViewGroup
         root.measure(View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY))
         root.layout(0, 0, widthPx, heightPx)
+        return root
+    }
+
+    private fun drawSurface(context: Context, views: RemoteViews, width: Int, height: Int): Bitmap {
+        val root = layoutSurface(context, views, width, height)
         val bitmap = Bitmap.createBitmap(context.resources.getDimensionPixelSize(R.dimen.widget_surface_width),
             context.resources.getDimensionPixelSize(R.dimen.widget_surface_height), Bitmap.Config.ARGB_8888)
         bitmap.density = Bitmap.DENSITY_NONE
         val canvas = Canvas(bitmap)
-        canvas.scale(bitmap.width.toFloat() / widthPx, bitmap.height.toFloat() / heightPx)
+        canvas.scale(bitmap.width.toFloat() / root.width, bitmap.height.toFloat() / root.height)
         root.draw(canvas)
         return bitmap
     }
@@ -118,29 +131,19 @@ object WidgetRenderer {
         views.setViewVisibility(R.id.widget_content, if (hideContent) android.view.View.INVISIBLE else android.view.View.VISIBLE)
         WidgetRows.applyRootScale(context, views, scale)
         val orderedCards = if (hideContent) emptyList() else plan.cards
-        views.removeAllViews(R.id.widget_notification_container)
+        val overflow = if (hideContent) 0 else plan.overflow
+        val panel = R.id.widget_notification_container
+        val inset = WidgetRows.notificationInsetPx(context, scale)
+        views.setViewVisibility(panel, if (orderedCards.isEmpty()) View.GONE else View.VISIBLE)
+        views.setViewPadding(panel, 0, inset, 0, 0)
+        views.removeAllViews(panel)
         orderedCards.forEachIndexed { index, card ->
-            val row = RemoteViews(context.packageName, R.layout.widget_notification_row)
-            row.setViewVisibility(WidgetRows.notificationRow.shell, android.view.View.VISIBLE)
-            WidgetRows.apply(context, row, card, WidgetRows.notificationRow, scale, width)
+            val row = WidgetRows.notificationRow(context, card, settings, scale, width)
             // Reuse positions without hashing notification keys. Each row fully binds its state.
-            views.addStableView(R.id.widget_notification_container, row, index)
+            views.addStableView(panel, row, index)
         }
         WidgetRows.applyMusic(context, views, if (hideContent) null else plan.music, scale, width)
-        val overflow = if (hideContent) 0 else plan.overflow
-        val showOverflow = overflow > 0
-        views.setViewVisibility(R.id.widget_overflow_row, when {
-            !showOverflow -> android.view.View.GONE
-            hideContent -> android.view.View.INVISIBLE
-            else -> android.view.View.VISIBLE
-        })
-        overflowBadgeIds.forEachIndexed { index, badgeId ->
-            views.setTextViewText(badgeId, if (overflow > 0) "+$overflow" else "")
-            val visible = showOverflow && index == settings.overflowBadgePosition
-            views.setViewVisibility(badgeId, if (visible) android.view.View.VISIBLE else android.view.View.GONE)
-        }
+        WidgetRows.applyOverflow(context, views, scale, overflow, settings.overflowBadgePosition)
         return views
     }
-
-    private val overflowBadgeIds = listOf(R.id.widget_overflow_left, R.id.widget_overflow_center, R.id.widget_overflow_right)
 }

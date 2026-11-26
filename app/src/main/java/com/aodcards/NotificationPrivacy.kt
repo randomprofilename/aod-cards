@@ -53,8 +53,10 @@ internal data class NotificationPrivacy(
         } catch (_: Exception) { NotificationPrivacy(true, false, false) }
 
         fun redact(card: NotificationCard, mode: Int): NotificationCard = when (mode) {
-            1 -> card.copy(title = "", text = "", previewImage = null)
-            2 -> card.copy(senderName = null, senderImage = null, title = "", text = "", previewImage = null)
+            1 -> card.copy(title = "", text = "", previewImage = null, conversationTitle = null,
+                senderImage = card.senderImage.takeUnless { card.isBigPicture })
+            2 -> card.copy(senderName = null, senderImage = null, title = "", text = "", previewImage = null,
+                conversationTitle = null)
             else -> card
         }
     }

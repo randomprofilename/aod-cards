@@ -1,0 +1,134 @@
+package com.aodcards
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.graphics.drawable.Icon
+import android.util.TypedValue
+import android.view.View
+import android.view.ViewGroup
+import android.widget.RemoteViews
+import kotlin.math.roundToInt
+
+/** Keeps the LockStar slot full size while each notification CheckBox owns its own blur background. */
+internal object SamsungBlurWidgetSurface {
+    // Keep in sync with widget_blur_check_box_bounds.xml.
+    internal const val BITMAP_WIDTH = 1024
+    internal const val BITMAP_HEIGHT = 512
+    internal const val CARD_BITMAP_HEIGHT = 192
+
+    private data class BlurApi(
+        val builder: java.lang.reflect.Constructor<*>,
+        val setRadius: java.lang.reflect.Method,
+        val setCornerRadius: java.lang.reflect.Method,
+        val setColor: java.lang.reflect.Method,
+        val build: java.lang.reflect.Method,
+        val apply: java.lang.reflect.Method
+    )
+
+    private val api by lazy {
+        runCatching {
+            val info = Class.forName("android.view.SemBlurInfo")
+            val builder = Class.forName("android.view.SemBlurInfo\$Builder")
+            val int = Int::class.javaPrimitiveType
+            BlurApi(
+                builder.getConstructor(int),
+                builder.getMethod("setRadius", int),
+                builder.getMethod("setBackgroundCornerRadius", Float::class.javaPrimitiveType),
+                builder.getMethod("setBackgroundColor", int),
+                builder.getMethod("build"),
+                RemoteViews::class.java.getMethod("semSetBlurInfo", int, info)
+            )
+        }.getOrNull()
+    }
+
+    val available: Boolean get() = SamsungWidgetSurface.available && api != null
+
+    fun create(context: Context, settings: SettingsRepository, root: ViewGroup,
+        hasMusic: Boolean, hasOverflow: Boolean): RemoteViews? {
+        val blur = api ?: return null
+        val animate = SamsungWidgetSurface.boundsAnimator ?: return null
+        if (!SamsungWidgetSurface.supportsSize(root.width, root.height)) return null
+        fun boundsOf(child: View) = Rect(0, 0, child.width, child.height).also {
+            root.offsetDescendantRectToMyCoords(child, it)
+        }
+        val panel = root.findViewById<ViewGroup>(R.id.widget_notification_container) ?: return null
+        val bounds = boundsOf(panel)
+        if (bounds.isEmpty || !Rect(0, 0, root.width, root.height).contains(bounds)) return null
+
+        val density = context.resources.displayMetrics.density
+        val info = blur.builder.newInstance(0) // BLUR_MODE_WINDOW
+        blur.setRadius.invoke(info, (44f * density).roundToInt())
+        blur.setCornerRadius.invoke(info, CARD_BITMAP_HEIGHT / 2f)
+        blur.setColor.invoke(info, 0x80101620.toInt())
+        val blurInfo = blur.build.invoke(info)
+        val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
+            R.layout.widget_cards_blurred_tap_unlock else R.layout.widget_cards_blurred)
+        val px = TypedValue.COMPLEX_UNIT_PX
+        views.setViewLayoutWidth(R.id.widget_root, root.width.toFloat(), px)
+        views.setViewLayoutHeight(R.id.widget_root, root.height.toFloat(), px)
+        views.setInt(R.id.widget_root, "setLayoutDirection", View.LAYOUT_DIRECTION_LTR)
+        // LockStar can skip measuring/layout on a display switch. Set both the
+        // root and its children directly; each child's transform is relative to
+        // the widget origin and follows the slot when the user moves it.
+        animate.invoke(views, R.id.widget_root, R.animator.widget_surface_bounds)
+        if (settings.tapToUnlockEnabled) {
+            views.setOnClickPendingIntent(R.id.widget_root, UnlockActivity.pendingIntent(context))
+        }
+        LockStarLauncher.bind(context, views)
+
+        fun bitmapLayer(area: Rect, card: Boolean = false): RemoteViews {
+            val id = R.id.widget_blur_layer
+            val bitmapHeight = if (card) CARD_BITMAP_HEIGHT else BITMAP_HEIGHT
+            val animator = if (card) R.animator.widget_blur_card_bounds else R.animator.widget_blur_check_box_bounds
+            val bitmap = Bitmap.createBitmap(BITMAP_WIDTH, bitmapHeight, Bitmap.Config.ARGB_8888)
+            bitmap.density = Bitmap.DENSITY_NONE
+            val canvas = Canvas(bitmap)
+            canvas.scale(BITMAP_WIDTH.toFloat() / area.width(), bitmapHeight.toFloat() / area.height())
+            canvas.translate(-area.left.toFloat(), -area.top.toFloat())
+            root.draw(canvas)
+            return RemoteViews(context.packageName, R.layout.widget_blur_layer).apply {
+                setViewLayoutWidth(id, BITMAP_WIDTH.toFloat(), px)
+                setViewLayoutHeight(id, bitmapHeight.toFloat(), px)
+                setFloat(id, "setPivotX", 0f)
+                setFloat(id, "setPivotY", 0f)
+                setFloat(id, "setScaleX", area.width().toFloat() / BITMAP_WIDTH)
+                setFloat(id, "setScaleY", area.height().toFloat() / bitmapHeight)
+                setFloat(id, "setTranslationX", area.left.toFloat())
+                setFloat(id, "setTranslationY", area.top.toFloat())
+                setInt(id, "setMinimumWidth", 0)
+                setInt(id, "setMinimumHeight", 0)
+                setIcon(id, "setButtonIcon", Icon.createWithBitmap(bitmap))
+                if (!card) setInt(id, "setBackgroundResource", android.R.color.transparent)
+                animate.invoke(this, id, animator)
+                if (card) blur.apply.invoke(this, id, blurInfo)
+            }
+        }
+        views.removeAllViews(R.id.widget_root)
+        // Replace the bitmap placeholder with stable layers for cards, music and overflow.
+        for (index in 0 until panel.childCount) {
+            val shell = panel.getChildAt(index).findViewById<View>(R.id.card_shell)
+            val area = boundsOf(shell)
+            if (area.isEmpty || !bounds.contains(area)) return null
+            // The host blur drawable supplies both the tint and the outline.
+            // The foreground bitmap contains only the card's content.
+            shell.background = null
+            views.addStableView(R.id.widget_root, bitmapLayer(area, card = true), index)
+        }
+        if (hasMusic) {
+            val musicBounds = Rect(0, 0, root.width, bounds.top)
+            if (!musicBounds.isEmpty) {
+                views.addStableView(R.id.widget_root, bitmapLayer(musicBounds), WidgetRows.MAX_VISIBLE_CARDS)
+            }
+        }
+        if (hasOverflow) {
+            val overflow = root.findViewById<View>(R.id.widget_overflow_row)
+            val overflowBounds = boundsOf(overflow)
+            if (overflowBounds.intersect(0, 0, root.width, root.height)) {
+                views.addStableView(R.id.widget_root, bitmapLayer(overflowBounds), WidgetRows.MAX_VISIBLE_CARDS + 1)
+            }
+        }
+        return views
+    }
+}

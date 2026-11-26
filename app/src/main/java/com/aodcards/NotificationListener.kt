@@ -13,7 +13,13 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
+import android.graphics.Paint
+import android.graphics.Shader
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Parcelable
 import android.graphics.Canvas
@@ -323,9 +329,7 @@ class NotificationListener : NotificationListenerService() {
             if (music == null) MusicSessionSnapshot.clearCache()
             val blockedPackages = prefs.blockedPackages
             val parsed = active.asSequence()
-                .filterNot { sbn ->
-                    hideMediaNotification(sbn.notification, prefs.musicPillEnabled)
-                }
+                .filterNot { isMediaNotification(it.notification) }
                 .mapIndexedNotNull { index, sbn ->
                     if (token != refreshQueue.revision || sbn.user != android.os.Process.myUserHandle()) return@mapIndexedNotNull null
                     val ranking = Ranking()
@@ -415,12 +419,7 @@ class NotificationListener : NotificationListenerService() {
         }
     }
 
-    // The music feature owns transport notifications even while its row is hidden
-    // on pause. Otherwise the same track falls back to an ordinary notification.
-    internal fun hideMediaNotification(notification: Notification, musicEnabled: Boolean): Boolean =
-        musicEnabled && isMediaNotification(notification)
-
-    private fun isMediaNotification(notification: Notification): Boolean {
+    internal fun isMediaNotification(notification: Notification): Boolean {
         if (notification.category == Notification.CATEGORY_TRANSPORT) return true
         val extras = notification.extras
         if (extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true) return true
@@ -486,8 +485,10 @@ class NotificationListener : NotificationListenerService() {
         val extras = n.extras
         var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val appName = appLabel(sbn.packageName)
-        var body = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-        if (body.isBlank()) body = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0
+        val shortText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val expandedText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        var body = if (ongoing) expandedText.ifBlank { shortText } else shortText.ifBlank { expandedText }
         if (body.isBlank()) {
             val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             if (!lines.isNullOrEmpty()) body = lines.last().toString()
@@ -506,15 +507,16 @@ class NotificationListener : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
             extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
         ).mapNotNull(::usefulLabel).firstOrNull()
-        val senderName = messages.asReversed().firstNotNullOfOrNull { senderOf(it).takeIf(String::isNotBlank) }
-            ?: notificationAuthor
-        if (messages.isNotEmpty()) {
-            val messagePreviews = messages.takeLast(3).mapNotNull { message ->
-                message.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
-            }
-            if (messagePreviews.isNotEmpty()) body = messagePreviews.joinToString("\n")
+        val messageSender = latest?.let(::senderOf)?.takeIf { it.isNotBlank() }
+        val senderName = messageSender ?: notificationAuthor
+        val conversationTitle = latest?.let { usefulLabel(extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)) }
+            ?.takeUnless { it == senderName }
+        val latestText = latest?.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+        if (latestText != null) body = latestText
+        if (!ongoing && (conversationTitle == null || latestText == null)) {
+            body = body.lineSequence().map(String::trim).filter(String::isNotEmpty).joinToString(" ")
         }
-        if (senderName != null && title == senderName) title = ""
+        if (title == senderName || conversationTitle != null) title = ""
         val hasCustomContent = customEnabled && title.isBlank() && body.isBlank() && n.contentView != null
         val customContent = if (withImages && hasCustomContent)
             renderCustomContent(n, sbn.packageName, WidgetRows.scaleFactor(size), isCurrent) else null
@@ -527,7 +529,6 @@ class NotificationListener : NotificationListenerService() {
         // The preview budget only limits large attachments. A sender's 64px avatar
         // is still needed when this notification appears late in the system list.
         val senderImage = if (withSender) extractSenderImage(n, messages) else null
-        val ongoing = n.flags and Notification.FLAG_ONGOING_EVENT != 0
         if (ongoing && title.isBlank() && body.isBlank() && !hasCustomContent) body = getString(R.string.localized_002)
         // Keep the app identity when custom content is hidden, unsupported or over budget.
         if (title.isBlank() && body.isBlank() && image == null && !hasCustomContent && !hiddenAttachment) return null
@@ -535,7 +536,9 @@ class NotificationListener : NotificationListenerService() {
             ongoing, image, senderImage,
             isCustomContent = hasCustomContent,
             groupCount = maxOf(1, n.number, messages.size),
-            displayTime = n.`when`.takeIf { it > 0 && extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true) })
+            displayTime = n.`when`.takeIf { it > 0 && extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true) },
+            conversationTitle = conversationTitle,
+            isBigPicture = extras.getString("android.template") == Notification.BigPictureStyle::class.java.name)
     }
 
     private fun extractMessages(extras: Bundle): List<Notification.MessagingStyle.Message> {
@@ -601,6 +604,24 @@ class NotificationListener : NotificationListenerService() {
 
     @Suppress("DEPRECATION")
     private fun extractSenderImage(notification: Notification, messages: List<Notification.MessagingStyle.Message>): Bitmap? {
+        // Some apps supply the conversation photo as a bitmap in the bubble metadata.
+        // Prefer it to an individual sender's picture, but skip generic resource icons.
+        if (notification.shortcutId != null) {
+            val bubbleIcon = notification.bubbleMetadata?.icon?.takeIf {
+                it.type == Icon.TYPE_BITMAP || it.type == Icon.TYPE_ADAPTIVE_BITMAP
+            }
+            if (bubbleIcon != null) {
+                runCatching {
+                    val drawable = bubbleIcon.loadDrawable(this)
+                    // Bitmap-backed adaptive icons put the photo in one layer.
+                    // Drawing the wrapper would zoom it and apply the launcher mask.
+                    val photo = if (drawable is AdaptiveIconDrawable)
+                        drawable.background as? BitmapDrawable ?: drawable.foreground as? BitmapDrawable ?: drawable
+                    else drawable
+                    drawableToAvatar(photo, circular = true)
+                }.getOrNull()?.let { return it }
+            }
+        }
         val personIcon = messages.asReversed().firstNotNullOfOrNull { senderPersonIcon(it) }
         if (personIcon != null) drawableToAvatar(personIcon.loadDrawable(this))?.let { return it }
         val extras = notification.extras
@@ -616,15 +637,24 @@ class NotificationListener : NotificationListenerService() {
         }
     }
 
-    private fun drawableToAvatar(drawable: Drawable?): Bitmap? {
+    private fun drawableToAvatar(drawable: Drawable?, circular: Boolean = false): Bitmap? {
         drawable ?: return null
-        val side = 64
+        val side = if (circular) 128 else 64
         return try {
-            Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { bitmap ->
+            val square = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888).also { bitmap ->
                 val canvas = Canvas(bitmap)
                 drawable.setBounds(0, 0, side, side)
                 drawable.draw(canvas)
             }
+            if (!circular) return square
+            val rounded = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+            val radius = side / 2f
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = BitmapShader(square, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            }
+            Canvas(rounded).drawCircle(radius, radius, radius, paint)
+            square.recycle()
+            rounded
         } catch (_: Exception) { null }
     }
 
