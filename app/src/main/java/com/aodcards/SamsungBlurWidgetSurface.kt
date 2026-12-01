@@ -78,7 +78,7 @@ internal object SamsungBlurWidgetSurface {
         }
         LockStarLauncher.bind(context, views)
 
-        fun bitmapLayer(area: Rect, card: Boolean = false): RemoteViews {
+        fun bitmapLayer(area: Rect, card: Boolean = false, draw: (Canvas) -> Unit = root::draw): RemoteViews {
             val id = R.id.widget_blur_layer
             val bitmapHeight = if (card) CARD_BITMAP_HEIGHT else BITMAP_HEIGHT
             val animator = if (card) R.animator.widget_blur_card_bounds else R.animator.widget_blur_check_box_bounds
@@ -87,7 +87,7 @@ internal object SamsungBlurWidgetSurface {
             val canvas = Canvas(bitmap)
             canvas.scale(BITMAP_WIDTH.toFloat() / area.width(), bitmapHeight.toFloat() / area.height())
             canvas.translate(-area.left.toFloat(), -area.top.toFloat())
-            root.draw(canvas)
+            draw(canvas)
             return RemoteViews(context.packageName, R.layout.widget_blur_layer).apply {
                 setViewLayoutWidth(id, BITMAP_WIDTH.toFloat(), px)
                 setViewLayoutHeight(id, bitmapHeight.toFloat(), px)
@@ -106,6 +106,25 @@ internal object SamsungBlurWidgetSurface {
             }
         }
         views.removeAllViews(R.id.widget_root)
+        val stackEdges = (0 until panel.childCount).mapNotNull { index ->
+            panel.getChildAt(index).findViewById<View>(R.id.card_stack_edge)
+                ?.takeIf { it.visibility == View.VISIBLE }
+                ?.let { it to boundsOf(it) }
+        }
+        if (stackEdges.isNotEmpty()) {
+            val stackBounds = Rect(stackEdges.first().second)
+            stackEdges.forEach { (_, area) -> stackBounds.union(area) }
+            if (stackBounds.isEmpty || !bounds.contains(stackBounds)) return null
+            val layer = bitmapLayer(stackBounds) { canvas ->
+                for ((edge, area) in stackEdges) {
+                    canvas.save()
+                    canvas.translate(area.left.toFloat(), area.top.toFloat())
+                    edge.draw(canvas)
+                    canvas.restore()
+                }
+            }
+            views.addStableView(R.id.widget_root, layer, WidgetRows.MAX_VISIBLE_CARDS + 2)
+        }
         // Replace the bitmap placeholder with stable layers for cards, music and overflow.
         for (index in 0 until panel.childCount) {
             val shell = panel.getChildAt(index).findViewById<View>(R.id.card_shell)

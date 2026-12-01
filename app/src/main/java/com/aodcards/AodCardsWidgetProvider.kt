@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
@@ -50,7 +49,6 @@ class AodCardsWidgetProvider : AppWidgetProvider() {
                 val settings = SettingsRepository(context)
                 val screenInteractive = NotificationListener.isScreenInteractive(context)
                 val useFixedSurface = usesFixedSurface(context, settings)
-                val useSamsungBlur = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
                 val hasAccess = CardState.hasAccess(context)
                 val privacy = NotificationPrivacy.read(context)
                 val snapshot = if (hasAccess) privacy.cards(NotificationListener.snapshot(), settings) else emptyList()
@@ -71,7 +69,7 @@ class AodCardsWidgetProvider : AppWidgetProvider() {
                         val plan = WidgetRenderModel.build(cards, settings, music, width, height, context)
                         fun liveViews(blur: Boolean) = WidgetRenderer.createLiveViews(context, settings, scale,
                             width, height, screenInteractive, plan, useFixedSurface, useSamsungBlur = blur)
-                        val views = liveViews(useSamsungBlur)
+                        val views = liveViews(blur = true)
                         try {
                             manager.updateAppWidget(widgetId, views)
                         } catch (e: RuntimeException) {

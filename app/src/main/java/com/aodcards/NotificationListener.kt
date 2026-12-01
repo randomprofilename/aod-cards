@@ -136,6 +136,9 @@ class NotificationListener : NotificationListenerService() {
                 contentResolver.registerContentObserver(android.provider.Settings.Secure.getUriFor(name), false, privacyObserver)
             }
             privacyObserverRegistered = true
+            contentResolver.registerContentObserver(
+                android.provider.Settings.System.getUriFor(WidgetRenderModel.SAMSUNG_SORT_ORDER),
+                false, privacyObserver)
         } catch (_: Exception) { /* Policy reads still fail closed at each render. */ }
     }
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -354,6 +357,7 @@ class NotificationListener : NotificationListenerService() {
                         lockscreenVisibility = notification.visibility,
                         lockscreenVisibilityOverride = visibilityOverride,
                         systemRank = systemRanks[sbn.key] ?: Int.MAX_VALUE,
+                        sortTime = notification.`when`.takeIf { it > 0 } ?: sbn.postTime,
                         systemGroupKey = NotificationGrouping.groupKey(conversation, notification.shortcutId,
                             overrideKey?.takeIf { it.isNotBlank() } ?: sbn.groupKey, sbn.isGroup,
                             appGroup = notification.group),
@@ -528,7 +532,9 @@ class NotificationListener : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)
         ).mapNotNull(::usefulLabel).firstOrNull()
         val messageSender = latest?.let(::senderOf)?.takeIf { it.isNotBlank() }
-        val senderName = messageSender ?: notificationAuthor
+        val hasChatTitle = !extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE).isNullOrBlank()
+        val senderName = if (hasChatTitle || extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION))
+            messageSender else messageSender ?: notificationAuthor
         val conversationTitle = latest?.let { usefulLabel(extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)) }
             ?.takeUnless { it == senderName }
         val latestText = latest?.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
@@ -553,10 +559,23 @@ class NotificationListener : NotificationListenerService() {
         if (ongoing && title.isBlank() && body.isBlank() && !hasCustomContent) body = getString(R.string.localized_002)
         // Keep the app identity when custom content is hidden, unsupported or over budget.
         if (title.isBlank() && body.isBlank() && image == null && !hasCustomContent && !hiddenAttachment) return null
+        val platformNotice = sbn.uid == android.os.Process.SYSTEM_UID
+        val icon = n.smallIcon?.takeIf {
+            if (platformNotice) NotificationIcons.frameworkResource(it) != null
+            else !NotificationIcons.hasApplicationIcon(this, sbn.packageName)
+        }
         return NotificationCard(sbn.key, sbn.packageName, appName, senderName, title, body, sbn.postTime,
             ongoing, image, senderImage,
             isCustomContent = hasCustomContent,
             hasCompositeAvatar = compositeAvatar != null,
+            notificationIcon = icon,
+            notificationIconBackground = icon?.let {
+                when {
+                    platformNotice -> 0xFF737889.toInt()
+                    n.color != Notification.COLOR_DEFAULT -> n.color or android.graphics.Color.BLACK
+                    else -> 0xFF376CEE.toInt()
+                }
+            } ?: 0,
             groupCount = maxOf(1, n.number, messages.size),
             reportedConversationCount = n.number.coerceAtLeast(1).takeIf { compositeAvatar != null },
             displayTime = n.`when`.takeIf { it > 0 && extras.getBoolean(Notification.EXTRA_SHOW_WHEN, true) },
@@ -677,15 +696,7 @@ class NotificationListener : NotificationListenerService() {
         }
         drawPhoto(previous, 90f, 34f)
         drawPhoto(latest, 34f, 90f)
-        val smallIcon = runCatching {
-            val icon = notification.smallIcon ?: return@runCatching null
-            // setSmallIcon(Int) can label a framework resource with the posting package.
-            if (icon.type == Icon.TYPE_RESOURCE && icon.resId ushr 24 == 0x01) {
-                resources.getDrawable(icon.resId, theme)
-            } else {
-                icon.loadDrawable(this)
-            }
-        }.getOrNull()
+        val smallIcon = NotificationIcons.loadSmallIcon(this, notification.smallIcon)
         if (smallIcon != null) {
             paint.color = if (notification.color == Notification.COLOR_DEFAULT) 0xFF356AEE.toInt()
                 else notification.color or android.graphics.Color.BLACK

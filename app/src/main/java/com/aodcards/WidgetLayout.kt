@@ -49,7 +49,7 @@ object WidgetLayout {
         // Reuse one inflated row; every card uses the same template and dimensions.
         var row: View? = null
         val rowHeights = cards.take(limit).map { card ->
-            cached(card.layoutContent(),
+            cached(card.layoutContent().copy(notificationIcon = null, notificationIconBackground = 0),
                 listOf(if (card.previewImage != null) 1 else 0, if (card.senderImage != null) 1 else 0,
                     if (card.isCustomContent) card.previewImage?.width ?: 0 else 0,
                     if (card.isCustomContent) card.previewImage?.height ?: 0 else 0)) {

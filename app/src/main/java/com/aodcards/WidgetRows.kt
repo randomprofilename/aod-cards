@@ -5,6 +5,7 @@ import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.Icon
 import android.view.View
 import android.util.TypedValue
 import android.widget.RemoteViews
@@ -13,6 +14,7 @@ import java.util.Date
 object WidgetRows {
     private const val NOTIFICATION_BODY_SP = 13f
     private val icons = android.util.LruCache<String, Bitmap>(64)
+    private val notificationIcons = android.util.LruCache<Pair<Icon, Int>, Bitmap>(16)
     const val MAX_VISIBLE_CARDS = 12
     private const val NOTIFICATION_INSET_DP = 8f
     internal fun notificationInsetPx(context: Context, scale: Float): Int =
@@ -83,17 +85,7 @@ object WidgetRows {
         val hideAppIcon = card.isCustomContent && card.previewImage != null && prefs.customHideAppIcon
         val customRow = card.isCustomContent && card.previewImage != null && !card.isOngoingGroup && !isGrouped
         val showSender = card.senderImage != null && !isGrouped && !card.isBigPicture && !customRow
-        val avatar = when {
-            customRow && hideAppIcon -> null
-            showSender -> card.senderImage
-            else -> appIcon
-        }
-        views.setInt(R.id.avatar_main, "setBackgroundResource",
-            if (showSender && card.hasCompositeAvatar) android.R.color.transparent else R.drawable.avatar_circle)
-        setImage(views, R.id.avatar_main, avatar)
-        val showAppBadge = showSender && !card.hasCompositeAvatar
-        views.setShown(R.id.app_icon_badge_frame, showAppBadge)
-        setImage(views, R.id.app_icon_badge, if (showAppBadge) appIcon else null)
+        bindAvatar(context, views, card, appIcon, showSender, customRow, hideAppIcon)
         val thumbnail = if (isGrouped || card.isBigPicture) card.senderImage else null
         val usePhotoOutline = card.isBigPicture && !isGrouped
         val alreadyMasked = usePhotoOutline && thumbnail != null && thumbnail.hasAlpha() &&
@@ -133,6 +125,7 @@ object WidgetRows {
                 paint.measureText(count.toString()) + 8f * scale * metrics.density)
         }
         val inlineCount = card.reportedConversationCount ?: card.groupCount
+        val showInlineCount = inlineCount > 1 && !card.isOngoingGroup && !isGrouped
         val inlineBadgeWidth = badgeWidth(18f, 11f, inlineCount)
         val groupBadgeWidth = badgeWidth(22f, 12f, card.groupCount)
         val countPaint = android.text.TextPaint().apply {
@@ -145,7 +138,7 @@ object WidgetRows {
         val thumbnailEndInset = if (card.isBigPicture && !isGrouped && thumbnail != null) 20f else 0f
         val thumbnailReserve = if (thumbnail != null) (44f + thumbnailEndInset) * scale * metrics.density else 0f
         val countReserve = thumbnailReserve + if (isGrouped) 8f * scale * metrics.density + countWidth
-            else if (inlineCount > 1 && !card.isOngoingGroup) inlineBadgeWidth + 6f * scale * metrics.density else 0f
+            else if (showInlineCount) inlineBadgeWidth + 6f * scale * metrics.density else 0f
         val compact = widthDp < 300
         val insetPx = notificationInsetPx(context, widgetScale)
         val reservedDp = (4f + if (compact) 20f else 28f) * widgetScale +
@@ -156,7 +149,6 @@ object WidgetRows {
         views.setShown(R.id.card_header, !card.isOngoingGroup && !customRow)
         views.setTextViewText(R.id.card_group_badge, card.groupCount.toString())
         views.setShown(R.id.card_group_badge, card.isOngoingGroup)
-        val showInlineCount = inlineCount > 1 && !card.isOngoingGroup && !isGrouped
         views.setTextViewText(R.id.card_author_count, if (showInlineCount) inlineCount.toString() else "")
         views.setShown(R.id.card_author_count, showInlineCount)
         views.setViewVisibility(R.id.avatar_container, if (card.isOngoingGroup || hideAppIcon) View.GONE else View.VISIBLE)
@@ -198,6 +190,18 @@ object WidgetRows {
         // The shared widget style owns the outer geometry; custom size only affects content.
         for (edge in listOf(RemoteViews.MARGIN_START, RemoteViews.MARGIN_END, RemoteViews.MARGIN_BOTTOM)) {
             views.setViewLayoutMargin(R.id.card_shell, edge, insetPx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+        }
+        views.setShown(R.id.card_stack_edge, isGrouped)
+        if (isGrouped) {
+            val stack = R.id.card_stack_edge
+            val dp = TypedValue.COMPLEX_UNIT_DIP
+            views.setViewLayoutHeight(stack, 4f * widgetScale, dp)
+            for (edge in listOf(RemoteViews.MARGIN_START, RemoteViews.MARGIN_END)) {
+                views.setViewLayoutMargin(stack, edge, 34f * widgetScale, dp)
+            }
+            views.setViewLayoutMargin(stack, RemoteViews.MARGIN_BOTTOM, 4f * widgetScale, dp)
+            views.setColorStateList(stack, "setBackgroundTintList",
+                ColorStateList.valueOf(colorContext.getColor(R.color.notification_card_stack_fill)))
         }
         if (hideAppIcon) views.setViewLayoutMargin(R.id.card_content_column, RemoteViews.MARGIN_START, 0f, TypedValue.COMPLEX_UNIT_PX)
         if (customRow) {
@@ -332,6 +336,43 @@ object WidgetRows {
         views.setViewLayoutMargin(R.id.music_info, RemoteViews.MARGIN_START, (if (compact) 9f else 14f) * scale, TypedValue.COMPLEX_UNIT_DIP)
         views.setViewLayoutMargin(R.id.music_pill, RemoteViews.MARGIN_BOTTOM, 5f * scale, TypedValue.COMPLEX_UNIT_DIP)
         text(R.id.music_title, 14f); text(R.id.music_artist, 12f); text(R.id.music_placeholder, 22f); text(R.id.music_activity, 13f)
+    }
+
+    private fun bindAvatar(context: Context, views: RemoteViews, card: NotificationCard,
+        appIcon: Bitmap?, showSender: Boolean, customRow: Boolean, hideAppIcon: Boolean) {
+        val notificationIcon = card.notificationIcon.takeIf { !showSender && !customRow }
+            ?.let { notificationCardIcon(context, it, card.notificationIconBackground) }
+        val avatar = when {
+            customRow && hideAppIcon -> null
+            showSender -> card.senderImage
+            else -> notificationIcon ?: appIcon
+        }
+        views.setInt(R.id.avatar_main, "setBackgroundResource",
+            if (notificationIcon != null || showSender && card.hasCompositeAvatar) android.R.color.transparent
+            else R.drawable.avatar_circle)
+        setImage(views, R.id.avatar_main, avatar)
+        val showAppBadge = showSender && !card.hasCompositeAvatar
+        views.setShown(R.id.app_icon_badge_frame, showAppBadge)
+        setImage(views, R.id.app_icon_badge, if (showAppBadge) appIcon else null)
+    }
+
+    private fun notificationCardIcon(context: Context, icon: Icon, backgroundColor: Int): Bitmap? {
+        val key = icon to backgroundColor
+        notificationIcons.get(key)?.let { return it }
+        val drawable = NotificationIcons.loadSmallIcon(context, icon)?.mutate() ?: return null
+        val size = 128
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        NotificationIcons.cardBackground(context, backgroundColor).apply {
+            setBounds(0, 0, size, size)
+            draw(canvas)
+        }
+        val inset = NotificationIcons.cardIconInset(context, size)
+        drawable.setTint(0xFFFAFAFA.toInt())
+        drawable.setBounds(inset, inset, size - inset, size - inset)
+        drawable.draw(canvas)
+        notificationIcons.put(key, bitmap)
+        return bitmap
     }
 
     private fun drawableToBitmap(drawable: Drawable): Bitmap {

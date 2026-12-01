@@ -1054,6 +1054,16 @@ class RegressionInstrumentation : Instrumentation() {
         val rankedGroup = CardGrouper.prepare(ranked.reversed(), 2)
         check(rankedGroup.map { it.systemRank } == listOf(0, 1, 2))
         check(rankedGroup[1].isOngoingGroup)
+        val emailGroup = listOf(
+            card("older-email").copy(systemRank = 0, postTime = 300, sortTime = 100, systemGroupKey = "mail"),
+            card("newer-email").copy(systemRank = 1, postTime = 200, sortTime = 200, systemGroupKey = "mail"),
+            card("test-notification").copy(systemRank = 2, postTime = 100, sortTime = 250)
+        )
+        check(CardGrouper.prepare(emailGroup, 0).first().key == "older-email")
+        val timeOrdered = CardGrouper.prepare(emailGroup, 0, sortByTime = true)
+        check(timeOrdered.first().key == "test-notification")
+        check(timeOrdered.last().sortTime == 200L)
+
         val system = listOf(card("summary").copy(systemGroupKey = "g", isSystemGroupSummary = true),
             card("child1").copy(systemGroupKey = "g"), card("child2").copy(systemGroupKey = "g"))
         check(CardGrouper.prepare(system, 0).single().groupCount == 2)
@@ -2007,6 +2017,20 @@ class RegressionInstrumentation : Instrumentation() {
             check(parse(source(724).apply { notification.contentView = null }) == null) {
                 "Compact mode retained a genuinely empty notification"
             }
+            val unnamedSender = source(726).apply {
+                notification.contentView = null
+                notification.extras.apply {
+                    putCharSequence(android.app.Notification.EXTRA_TITLE, "Private room")
+                    putCharSequence(android.app.Notification.EXTRA_CONVERSATION_TITLE, "Private room")
+                    putParcelableArray(android.app.Notification.EXTRA_MESSAGES, arrayOf(Bundle().apply {
+                        putCharSequence("text", "Hello")
+                        putLong("time", 1000L)
+                    }))
+                }
+            }
+            check(parse(unnamedSender)?.conversationTitle == "Private room")
+            val hiddenChat = requireNotNull(parse(unnamedSender, mode = 1))
+            check(hiddenChat.senderName == null && hiddenChat.conversationTitle == null && hiddenChat.title.isEmpty())
             val message = android.app.Notification.MessagingStyle.Message("", 1000L, "").apply {
                 setData("image/png", android.net.Uri.parse("content://regression.invalid/hidden-image"))
             }

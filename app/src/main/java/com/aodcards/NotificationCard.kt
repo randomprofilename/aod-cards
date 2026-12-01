@@ -27,5 +27,8 @@ data class NotificationCard(
     val conversationTitle: String? = null,
     val isBigPicture: Boolean = false,
     val hasCompositeAvatar: Boolean = false,
-    val reportedConversationCount: Int? = null
+    val reportedConversationCount: Int? = null,
+    val notificationIcon: android.graphics.drawable.Icon? = null,
+    val notificationIconBackground: Int = 0,
+    val sortTime: Long? = null
 )

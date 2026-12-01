@@ -43,7 +43,7 @@ internal data class CardRevision(
 )
 
 /** Source identity/ranking do not change pixels after grouping and ordering. */
-internal fun NotificationCard.layoutContent() = copy(key = "", postTime = 0,
+internal fun NotificationCard.layoutContent() = copy(key = "", postTime = 0, sortTime = null,
     systemRank = 0, systemGroupKey = null, isSystemGroupSummary = false,
     previewImage = null, senderImage = null)
 

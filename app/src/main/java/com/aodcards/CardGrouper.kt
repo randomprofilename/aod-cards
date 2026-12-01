@@ -2,23 +2,23 @@ package com.aodcards
 
 /** Pure card transformations shared by notification refreshes and regression tests. */
 object CardGrouper {
-    fun prepare(parsed: List<NotificationCard>, ongoingMode: Int): List<NotificationCard> {
-        val parsedCards = collapseSystemGroups(parsed)
+    fun prepare(parsed: List<NotificationCard>, ongoingMode: Int, sortByTime: Boolean = false): List<NotificationCard> {
+        val now = System.currentTimeMillis()
+        val parsedCards = collapseSystemGroups(parsed, now)
         val permanent = parsedCards.filter { it.ongoing }
         val regular = parsedCards.filterNot { it.ongoing }
         val ongoingCards = when (ongoingMode) {
             0 -> permanent
-            2 -> listOfNotNull(groupOngoing(permanent))
+            2 -> listOfNotNull(groupOngoing(permanent, now))
             else -> emptyList()
         }
-        return (regular + ongoingCards)
-            .sortedWith(
-                compareBy<NotificationCard> { it.systemRank }
-                    .thenByDescending { it.postTime }
-            )
+        val rankedOrder = compareBy<NotificationCard> { it.systemRank }.thenByDescending { it.postTime }
+        val order = if (sortByTime) compareByDescending<NotificationCard> { it.sortTime ?: it.postTime }.then(rankedOrder)
+            else rankedOrder
+        return (regular + ongoingCards).sortedWith(order)
     }
 
-    fun collapseSystemGroups(cards: List<NotificationCard>): List<NotificationCard> {
+    fun collapseSystemGroups(cards: List<NotificationCard>, now: Long = System.currentTimeMillis()): List<NotificationCard> {
         val grouped = cards.filter { it.systemGroupKey != null }.groupBy { "${it.packageName}|${it.systemGroupKey}" }
         val handled = grouped.values.flatten().mapTo(hashSetOf()) { it.key }
         val result = cards.filterNot { it.key in handled }.toMutableList()
@@ -33,6 +33,7 @@ object CardGrouper {
                     val count = members.sumOf { it.groupCount.coerceAtLeast(1) }
                     result += if (members.size == 1) newest else newest.copy(
                         groupCount = count,
+                        sortTime = groupSortTime(members, now),
                         reportedConversationCount = null,
                         systemRank = members.minOf { it.systemRank },
                         isCollapsedGroup = !newest.isConversation
@@ -49,6 +50,7 @@ object CardGrouper {
                     val count = members.sumOf { it.groupCount.coerceAtLeast(1) }
                     result += newest.copy(
                         groupCount = count,
+                        sortTime = groupSortTime(members, now),
                         reportedConversationCount = newest.reportedConversationCount.takeIf { members.size == 1 },
                         isCollapsedGroup = members.size > 1 && !newest.isConversation,
                         isSystemGroupSummary = false,
@@ -72,7 +74,13 @@ object CardGrouper {
         return newest.copy(senderImage = donor.senderImage, hasCompositeAvatar = donor.hasCompositeAvatar)
     }
 
-    fun groupOngoing(cards: List<NotificationCard>): NotificationCard? {
+    private fun groupSortTime(members: List<NotificationCard>, now: Long): Long {
+        val times = members.map { it.sortTime ?: it.postTime }
+        // One UI uses the closest upcoming time, or the newest time already passed.
+        return times.filter { it > now }.minOrNull() ?: times.max()
+    }
+
+    fun groupOngoing(cards: List<NotificationCard>, now: Long = System.currentTimeMillis()): NotificationCard? {
         if (cards.isEmpty()) return null
         val sorted = cards.sortedByDescending { it.postTime }
         val newest = sorted.first()
@@ -91,6 +99,7 @@ object CardGrouper {
             senderImage = null,
             hasCompositeAvatar = false,
             groupCount = sorted.size,
+            sortTime = groupSortTime(sorted, now),
             isOngoingGroup = true,
             systemRank = sorted.minOf { it.systemRank }
         )

@@ -6,6 +6,8 @@ data class WidgetRenderModel(
     val overflow: Int
 ) {
     companion object {
+        internal const val SAMSUNG_SORT_ORDER = "notification_sort_order"
+
         fun build(cards: List<NotificationCard>, settings: SettingsRepository, music: MusicTrack?, width: Int, height: Int, context: android.content.Context): WidgetRenderModel {
             val (safeCards, safeMusic) = prepare(cards, settings, music, context)
             val scale = WidgetRows.scaleFactor(settings.widgetScale)
@@ -19,7 +21,11 @@ data class WidgetRenderModel(
             var imageBytes = 0
             // Filter before grouping: an ongoing summary can contain multiple packages.
             val allowed = cards.filterNot { it.packageName in settings.blockedPackages }
-            val prepared = CardGrouper.prepare(allowed, settings.ongoingMode)
+            val sortByTime = android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true) &&
+                runCatching {
+                    android.provider.Settings.System.getInt(context.contentResolver, SAMSUNG_SORT_ORDER, 0) == 1
+                }.getOrDefault(false)
+            val prepared = CardGrouper.prepare(allowed, settings.ongoingMode, sortByTime)
             // App-only mode represents app presence, rather than individual chats.
             // Preserve the separate aggregate for grouped ongoing notifications.
             val visible = if (settings.contentMode == 2)

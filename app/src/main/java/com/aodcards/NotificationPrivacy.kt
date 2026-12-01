@@ -56,7 +56,7 @@ internal data class NotificationPrivacy(
             1 -> card.copy(title = "", text = "", previewImage = null, conversationTitle = null,
                 senderImage = card.senderImage.takeUnless { card.isBigPicture })
             2 -> card.copy(senderName = null, senderImage = null, title = "", text = "", previewImage = null,
-                conversationTitle = null)
+                conversationTitle = null, notificationIcon = null, notificationIconBackground = 0)
             else -> card
         }
     }

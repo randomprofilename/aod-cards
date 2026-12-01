@@ -1,13 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.3.0
 
-- Add per-card blur
-- Hide media notifications when Music card is off, including paused playback
-- Show the chat name, sender, and latest message in group conversation previews
-- Use conversation photos when available and show image notification thumbnails beside the text
-- Hide chat titles and image attachments when notification content is hidden
-- Keep spacing consistent around notification cards and account for the overflow badge when fitting cards into the widget
+- Add background blur to individual notification cards on supported Samsung devices
+- Choose a light or dark card theme, or follow the system theme
+- Other improvements to notification sorting, previews, privacy, and widget layout
 
 ## v0.2.3
 

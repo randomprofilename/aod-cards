@@ -1,4 +1,5 @@
 <resources>
+    <color name="notification_card_stack_fill">#B3474A51</color>
     <color name="notification_card_fill">#E4252525</color>
     <color name="notification_card_blur_fill">#B3171719</color>
     <color name="notification_card_text">#FFFAFAFC</color>

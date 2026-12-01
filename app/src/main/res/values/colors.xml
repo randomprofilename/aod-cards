@@ -1,4 +1,5 @@
 <resources>
+    <color name="notification_card_stack_fill">#69FFFFFF</color>
     <color name="notification_card_fill">#FFFFFFFF</color>
     <!-- One UI SystemUI: notification_material_background_color in light mode. -->
     <color name="notification_card_blur_fill">#8CFFFFFF</color>
