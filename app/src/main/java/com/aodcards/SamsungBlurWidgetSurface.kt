@@ -64,7 +64,8 @@ internal object SamsungBlurWidgetSurface {
         blur.setColor.invoke(info, settings.cardTheme.colorContext(context).getColor(R.color.notification_card_blur_fill))
         val blurInfo = blur.build.invoke(info)
         val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
-            R.layout.widget_cards_blurred_tap_unlock else R.layout.widget_cards_blurred)
+            R.layout.widget_cards_blurred_tap_unlock else R.layout.widget_cards_blurred,
+            LockStarLauncher.rootOverride(settings))
         val px = TypedValue.COMPLEX_UNIT_PX
         views.setViewLayoutWidth(R.id.widget_root, root.width.toFloat(), px)
         views.setViewLayoutHeight(R.id.widget_root, root.height.toFloat(), px)

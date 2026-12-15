@@ -7,7 +7,7 @@ import android.graphics.Bitmap
 internal data class WidgetStyle(
     val contentMode: Int, val compact: Boolean, val scale: Int, val lines: Int,
     val ongoing: Int, val music: Boolean, val showWhenScreenOn: Boolean,
-    val overflowPosition: Int, val blocked: Set<String>, val tapToUnlock: Boolean,
+    val overflowPosition: Int, val blocked: Set<String>, val tapToUnlock: Boolean, val longPressLockStar: Boolean,
     val customNotifications: Boolean, val customScale: Int, val customHideIcon: Boolean, val cardTheme: CardTheme
 ) {
     companion object {
@@ -15,6 +15,7 @@ internal data class WidgetStyle(
             settings.compactMode, settings.widgetScale, settings.maxTextLines,
             settings.ongoingMode, settings.musicPillEnabled, settings.showWhenScreenOn,
             settings.overflowBadgePosition, settings.blockedPackages, settings.tapToUnlockEnabled,
+            settings.longPressLockStarEnabled,
             settings.customNotificationsEnabled, settings.customNotificationScale, settings.customHideAppIcon,
             settings.cardTheme)
     }

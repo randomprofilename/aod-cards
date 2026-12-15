@@ -29,7 +29,8 @@ internal object SamsungWidgetSurface {
         val height = (heightDp * density).roundToInt()
         if (!supportsSize(width, height)) return null
         val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
-            R.layout.widget_cards_intrinsic_tap_unlock else R.layout.widget_cards_intrinsic)
+            R.layout.widget_cards_intrinsic_tap_unlock else R.layout.widget_cards_intrinsic,
+            LockStarLauncher.rootOverride(settings))
         // The editor measures a new, empty screen-on widget before supplying size
         // options. Give it real layout dimensions independently of its drawable;
         // the animation viewport below is only a recovery mechanism for drawing.

@@ -34,7 +34,15 @@ internal object LockStarLauncher {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
+    fun available(context: Context) = setLongClick != null && intent(context) != null
+
+    // Omitting the listener on reapply leaves it behind. Explicitly overriding
+    // the same XML ID when disabled forces a fresh host view without resizing it.
+    fun rootOverride(settings: SettingsRepository) =
+        if (settings.longPressLockStarEnabled) android.view.View.NO_ID else R.id.widget_root
+
     fun bind(context: Context, views: RemoteViews): Boolean {
+        if (views.viewId == R.id.widget_root) return false
         val method = setLongClick ?: return false
         val intent = intent(context) ?: return false
         val options = ActivityOptions.makeBasic().setPendingIntentCreatorBackgroundActivityStartMode(

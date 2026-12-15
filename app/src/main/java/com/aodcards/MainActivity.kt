@@ -583,17 +583,28 @@ class MainActivity : Activity() {
             updateWidget()
         }, wrap())
         addSeparator(behaviorCard)
-        behaviorCard.addView(switchRow(getString(R.string.tap_to_unlock), getString(R.string.tap_to_unlock_hint), settings.tapToUnlockEnabled) {
-            settings.tapToUnlockEnabled = it
-            updateWidget()
-        }, wrap())
-        addSeparator(behaviorCard)
         addSegmentedChoices(behaviorCard, getString(R.string.localized_056), listOf(SegmentedChoice(ChoiceGlyph.BADGE_POSITION, 0, getString(R.string.localized_057)), SegmentedChoice(ChoiceGlyph.BADGE_POSITION, 1, getString(R.string.localized_058)), SegmentedChoice(ChoiceGlyph.BADGE_POSITION, 2, getString(R.string.localized_059))), settings.overflowBadgePosition) {
             settings.overflowBadgePosition = it
             renderPreview()
             updateWidget()
         }
         groups.addView(behaviorCard, cardMargins(bottom = 8))
+
+        groups.addView(settingsGroup(getString(R.string.gestures), getString(R.string.gestures_hint)))
+        val gesturesCard = surfaceCard(compact = true)
+        gesturesCard.addView(switchRow(getString(R.string.tap_to_unlock), getString(R.string.tap_to_unlock_hint), settings.tapToUnlockEnabled) {
+            settings.tapToUnlockEnabled = it
+            updateWidget()
+        }, wrap())
+        if (LockStarLauncher.available(this)) {
+            addSeparator(gesturesCard)
+            gesturesCard.addView(switchRow(getString(R.string.long_press_lockstar),
+                getString(R.string.long_press_lockstar_hint), settings.longPressLockStarEnabled) {
+                settings.longPressLockStarEnabled = it
+                updateWidget()
+            }, wrap())
+        }
+        groups.addView(gesturesCard, cardMargins(bottom = 8))
 
         val experimentalContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

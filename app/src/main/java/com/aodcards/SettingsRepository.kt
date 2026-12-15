@@ -68,6 +68,10 @@ class SettingsRepository(context: Context) {
     var showWhenScreenOn: Boolean
         get() = prefs.getBoolean("show_when_screen_on", false)
         set(value) { prefs.edit().putBoolean("show_when_screen_on", value).apply() }
+    var longPressLockStarEnabled: Boolean
+        get() = prefs.getBoolean("long_press_lockstar", true)
+        set(value) { prefs.edit().putBoolean("long_press_lockstar", value).apply() }
+
     var tapToUnlockEnabled: Boolean
         get() = prefs.getBoolean("unstable_tap_to_unlock", true)
         set(value) { prefs.edit().putBoolean("unstable_tap_to_unlock", value).apply() }

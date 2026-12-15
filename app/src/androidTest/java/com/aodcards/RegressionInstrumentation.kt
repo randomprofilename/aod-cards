@@ -335,11 +335,19 @@ class RegressionInstrumentation : Instrumentation() {
             check(supported) { "Samsung long-press action could not be bound" }
         }
         val previous = settings.tapToUnlockEnabled
+        val previousHold = settings.longPressLockStarEnabled
+        check(previousHold) { "Long press should default to enabled" }
         try {
-            for (tap in listOf(false, true)) {
-                settings.tapToUnlockEnabled = tap
-                for (fixed in listOf(false, true)) for (samsung in listOf(false, true)) {
-                    for (interactive in listOf(false, true)) {
+            fun key() = WidgetUpdateKey.create(isolated, emptyList(), null, settings, 398, 289, true)
+            val before = key()
+            settings.longPressLockStarEnabled = false
+            check(!SettingsRepository(isolated).longPressLockStarEnabled && before != key())
+            for (fixed in listOf(false, true)) for (samsung in listOf(false, true)) {
+                for (interactive in listOf(false, true)) {
+                    val host = android.appwidget.AppWidgetHostView(isolated)
+                    for (tap in listOf(true, false)) for (hold in listOf(true, false)) {
+                        settings.tapToUnlockEnabled = tap
+                        settings.longPressLockStarEnabled = hold
                         val plan = WidgetRenderModel.build(emptyList(), settings, null, 398, 289, isolated)
                         val views = WidgetRenderer.createLiveViews(isolated, settings, 1f, 398, 289,
                             interactive, plan, useFixedSurface = fixed, useSamsungBoundsSurface = samsung)
@@ -350,19 +358,26 @@ class RegressionInstrumentation : Instrumentation() {
                             parcel.setDataPosition(0)
                             android.widget.RemoteViews.CREATOR.createFromParcel(parcel)
                         } finally { parcel.recycle() }
-                        val root = copy.apply(isolated, FrameLayout(isolated))
-                        check(root.isLongClickable == supported && root.hasOnLongClickListeners() == supported) {
-                            "Editor gesture missing: tap=$tap fixed=$fixed samsung=$samsung interactive=$interactive"
+                        host.updateAppWidget(copy)
+                        val root = host.getChildAt(0)
+                        check(root.id == R.id.widget_root)
+                        if (!tap && !hold) check(!root.isClickable && !root.isLongClickable)
+                        check(root.isLongClickable == (supported && hold) && root.hasOnLongClickListeners() == (supported && hold)) {
+                            "Editor gesture mismatch: hold=$hold tap=$tap fixed=$fixed samsung=$samsung interactive=$interactive"
                         }
                         check(root.hasOnClickListeners() == tap) { "Editor gesture changed short-tap behavior" }
                     }
                 }
             }
+            settings.longPressLockStarEnabled = true
             val preview = EditorPreviewProvider.demoViews(isolated, 398, 289).apply(isolated, FrameLayout(isolated))
             check(!preview.isLongClickable && !preview.hasOnLongClickListeners()) {
                 "Preview must not open the lock-screen editor"
             }
-        } finally { settings.tapToUnlockEnabled = previous }
+        } finally {
+            settings.tapToUnlockEnabled = previous
+            settings.longPressLockStarEnabled = previousHold
+        }
     }
 
     private fun checkPrivacy() {

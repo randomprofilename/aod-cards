@@ -54,8 +54,10 @@ object WidgetRenderer {
             }
             // LockStar can stop laying out new children after folding. Mount the image
             // with the same intrinsic size in both states and let XML fill the host.
-            val surface = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
-                R.layout.widget_cards_surface_tap_unlock else R.layout.widget_cards_surface).apply {
+            // Construct both variants directly. Samsung's RemoteViews copy omits the root override.
+            fun surface() = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
+                R.layout.widget_cards_surface_tap_unlock else R.layout.widget_cards_surface,
+                LockStarLauncher.rootOverride(settings)).apply {
                 if (settings.tapToUnlockEnabled) {
                     setOnClickPendingIntent(R.id.widget_root, UnlockActivity.pendingIntent(context))
                 }
@@ -70,8 +72,8 @@ object WidgetRenderer {
             // the real LockStar failure can recur when the selected size stays unchanged.
             // Both variants carry identical pixels and visibility policy.
             return RemoteViews(linkedMapOf(
-                android.util.SizeF(1f, 1f) to RemoteViews(surface),
-                android.util.SizeF(width.coerceAtLeast(2).toFloat(), height.coerceAtLeast(2).toFloat()) to surface
+                android.util.SizeF(1f, 1f) to surface(),
+                android.util.SizeF(width.coerceAtLeast(2).toFloat(), height.coerceAtLeast(2).toFloat()) to surface()
             ))
         }
         return createViews(context, plan.cards, settings, plan.music, scale, width, height,
@@ -119,7 +121,8 @@ object WidgetRenderer {
         // Distinct IDs replace the host tree when disabling taps, removing both
         // the old PendingIntent and View's clickable flag without remote reflection.
         val views = RemoteViews(context.packageName,
-            if (unlockOnTap) R.layout.widget_cards_dynamic_tap_unlock else R.layout.widget_cards_dynamic_passive)
+            if (unlockOnTap) R.layout.widget_cards_dynamic_tap_unlock else R.layout.widget_cards_dynamic_passive,
+            LockStarLauncher.rootOverride(settings))
         // The entire live widget, including gaps and hidden content, is a tap target.
         // In-app previews must never request an unlock.
         if (unlockOnTap) views.setOnClickPendingIntent(R.id.widget_root, UnlockActivity.pendingIntent(context))
