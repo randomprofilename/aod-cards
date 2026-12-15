@@ -23,6 +23,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
 import android.os.Bundle
 import android.os.Parcelable
+import android.os.PowerManager
 import android.graphics.Canvas
 import android.net.Uri
 import android.service.notification.NotificationListenerService
@@ -74,7 +75,7 @@ class NotificationListener : NotificationListenerService() {
     private val cardCacheMisses = java.util.concurrent.atomic.AtomicLong()
     private val canceledRenders = java.util.concurrent.atomic.AtomicLong()
     private val screenOffRefresh = Runnable {
-        screenInteractive = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+        screenInteractive = isScreenInteractive(this)
         AodCardsWidgetProvider.renderAll(this)
         scheduleRefresh()
     }
@@ -113,11 +114,12 @@ class NotificationListener : NotificationListenerService() {
                 Intent.ACTION_SCREEN_ON -> true
                 Intent.ACTION_SCREEN_OFF -> false
                 Intent.ACTION_USER_PRESENT, Intent.ACTION_USER_UNLOCKED ->
-                    (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+                    isScreenInteractive(this@NotificationListener)
                 else -> return
             }
             // Trust the screen event; an AOD/secondary display may still report STATE_ON.
             screenInteractive = interactive
+            clearPendingWake()
             refreshHandler.removeCallbacks(screenOffRefresh)
             refreshSnapshot(this@NotificationListener)
             refreshAfterScreenOff()
@@ -127,7 +129,7 @@ class NotificationListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         Log.i("AODCards", "Notification listener created")
-        screenInteractive = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+        screenInteractive = isScreenInteractive(this)
         active = this
         registerScreenReceiver()
         registerDisplayListener()
@@ -148,6 +150,7 @@ class NotificationListener : NotificationListenerService() {
         WidgetLayout.clearCache()
     }
     override fun onDestroy() {
+        clearPendingWake()
         Log.i("AODCards", "Notification listener destroyed")
         refreshQueue.cancel()
         refreshHandler.removeCallbacks(renderSnapshot)
@@ -201,12 +204,16 @@ class NotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         Log.i("AODCards", "Notification listener connected")
         active = this
+        postedKeys.clear()
+        currentRanking?.orderedKeys?.let { postedKeys.addAll(it) }
         listenerConnected = true
         CardState.publish(CardState.value.copy(connection = ConnectionState.CONNECTING))
         mediaTracker.start()
         scheduleRefresh(0L)
     }
     override fun onListenerDisconnected() {
+        clearPendingWake()
+        postedKeys.clear()
         Log.i("AODCards", "Notification listener disconnected")
         refreshQueue.cancel()
         refreshHandler.removeCallbacks(screenOffRefresh)
@@ -233,7 +240,63 @@ class NotificationListener : NotificationListenerService() {
         sourceChanges[key] = ++sourceChangeSequence
     }
 
+    // Track keys independently of the filtered, asynchronously rendered snapshot.
+    private val postedKeys = mutableSetOf<String>()
+    private val wakeSettings by lazy { SettingsRepository(this) }
+    @Volatile private var wakePending = false
+    private val wakeTimeout = Runnable {
+        // A denied wake request must not leave new cards missing from AOD.
+        wakePending = false
+        AodCardsWidgetProvider.renderAll(this)
+    }
+
+    private fun clearPendingWake() {
+        wakePending = false
+        refreshHandler.removeCallbacks(wakeTimeout)
+    }
+
+    @Suppress("DEPRECATION") // A listener has no foreground activity for setTurnScreenOn.
+    private fun wakeForNotification(sbn: StatusBarNotification) {
+        if (!listenerConnected || wakePending || !wakeSettings.wakeScreen || sbn.packageName == packageName ||
+            sbn.packageName in wakeSettings.blockedPackages || !isVisibleNotificationUser(sbn)) return
+        val power = getSystemService(PowerManager::class.java) ?: return
+        if (power.isInteractive) return
+        val n = sbn.notification
+        val excluded = Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE
+        if (n.flags and excluded != 0 || isMediaNotification(n) ||
+            n.category == Notification.CATEGORY_PROGRESS) return
+        val rank = Ranking()
+        if (currentRanking?.getRanking(sbn.key, rank) != true || rank.isSuspended ||
+            rank.importance < NotificationManager.IMPORTANCE_DEFAULT ||
+            !rank.matchesInterruptionFilter() ||
+            getSystemService(NotificationManager::class.java)?.currentInterruptionFilter !=
+                NotificationManager.INTERRUPTION_FILTER_ALL) return
+        val channel = rank.channel ?: return
+        if (!WakePolicy.shouldAlert(sbn.isGroup, n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+                n.groupAlertBehavior, channel.sound?.let { it != Uri.EMPTY } == true, channel.shouldVibrate())) return
+        if (NotificationPrivacy.read(this).mode(n.visibility, rank.lockscreenVisibilityOverride) == null) return
+
+        // A burst of posts needs only one wake request. Hide before LockStar removes its dim layer.
+        val lock = power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
+            "AODCards:notification")
+        wakePending = true
+        refreshHandler.postDelayed(wakeTimeout, 1_500L)
+        if (!wakeSettings.showWhenScreenOn) AodCardsWidgetProvider.renderAll(this)
+        lock.acquire(5_000L)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (postedKeys.add(sbn.key)) {
+            try {
+                wakeForNotification(sbn)
+            } catch (e: RuntimeException) {
+                if (wakePending) {
+                    clearPendingWake()
+                    AodCardsWidgetProvider.renderAll(this)
+                }
+                Log.w("AODCards", "Unable to wake screen", e)
+            }
+        }
         markSourceChanged(sbn.key)
         synchronized(cardCache) { cardCache.remove(sbn.key) }
         val snapshot = CardState.value
@@ -268,6 +331,7 @@ class NotificationListener : NotificationListenerService() {
 
     private fun removeNotification(sbn: StatusBarNotification, animate: Boolean) {
         markSourceChanged(sbn.key)
+        postedKeys.remove(sbn.key)
         // Removal must not wait for image decoding, nor be undone by an old parse.
         scheduleRefresh(invalidate = true)
         synchronized(cardCache) { cardCache.remove(sbn.key) }
@@ -450,7 +514,7 @@ class NotificationListener : NotificationListenerService() {
         writer.println("listenerConnected=$listenerConnected access=${CardState.hasAccess(this)}")
         writer.println("state=${snapshot.connection} sourceCount=$sourceCount cards=${snapshot.cards.size} music=${snapshot.music != null} blocked=${snapshot.blockedCount}")
         writer.println("revision=${refreshQueue.revision} running=${refreshQueue.running} pending=${refreshQueue.pending} workerAlive=${workerThread.isAlive} lastFailure=$lastFailure")
-        writer.println("updatedAt=${snapshot.updatedAt} screenInteractive=$screenInteractive powerInteractive=${(getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive} receiverRegistered=$screenReceiverRegistered")
+        writer.println("updatedAt=${snapshot.updatedAt} screenInteractive=$screenInteractive powerInteractive=${isScreenInteractive(this)} receiverRegistered=$screenReceiverRegistered")
         val stats = CustomNotificationSnapshot.stats
         writer.println("cardCacheBytes=${cardCache.size()} entries=${cardCache.snapshot().size} hits=${cardCacheHits.get()} misses=${cardCacheMisses.get()}")
         writer.println("customRenders=${stats.attempts} successes=${stats.successes} totalMs=${stats.totalNanos / 1_000_000.0} maxMs=${stats.maxNanos / 1_000_000.0} lastBitmapBytes=${stats.lastBitmapBytes} canceled=$canceledRenders")
@@ -861,8 +925,9 @@ class NotificationListener : NotificationListenerService() {
 
         @Volatile private var active: NotificationListener? = null
         fun snapshot(): List<NotificationCard> = CardState.value.cards
+        internal fun isWakePending() = active?.wakePending == true
         fun isScreenInteractive(context: Context): Boolean =
-            (context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
+            context.getSystemService(PowerManager::class.java).isInteractive
         fun refreshSnapshot(context: Context) {
             if (Looper.myLooper() != Looper.getMainLooper()) {
                 Handler(Looper.getMainLooper()).post { refreshSnapshot(context) }

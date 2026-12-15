@@ -62,6 +62,10 @@ class SettingsRepository(context: Context) {
     var maxTextLines: Int
         get() = prefs.getInt("max_text_lines", 2).coerceIn(2, 3)
         set(value) { prefs.edit().putInt("max_text_lines", value.coerceIn(2, 3)).apply() }
+    var wakeScreen: Boolean
+        get() = prefs.getBoolean("wake_screen", false)
+        set(value) { prefs.edit().putBoolean("wake_screen", value).apply() }
+
     var ongoingMode: Int
         get() = prefs.getInt("ongoing_mode", if (prefs.getBoolean("show_ongoing", false)) 0 else 1).coerceIn(0, 2)
         set(value) { prefs.edit().putInt("ongoing_mode", value.coerceIn(0, 2)).apply() }

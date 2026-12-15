@@ -175,4 +175,7 @@
     <string name="gestures_hint">Gestures work across the widget, even when cards are hidden.</string>
     <string name="long_press_lockstar">LockStar on long press</string>
     <string name="long_press_lockstar_hint">Press and hold the widget to open LockStar or Good Lock.</string>
+    <string name="wake_screen">Wake screen for new notifications</string>
+    <string name="wake_screen_hint">Briefly light up the lock screen. The screen stays off for silent channels and during Do Not Disturb.</string>
+    <string name="wake_permission">Allow AOD Cards notifications so Samsung can wake the screen</string>
 </resources>

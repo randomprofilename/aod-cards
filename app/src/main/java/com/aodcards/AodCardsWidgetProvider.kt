@@ -71,18 +71,18 @@ class AodCardsWidgetProvider : AppWidgetProvider() {
                     return
                 }
                 val settings = SettingsRepository(context)
-                val screenInteractive = NotificationListener.isScreenInteractive(context)
+                val screenInteractive = NotificationListener.isScreenInteractive(context) ||
+                    NotificationListener.isWakePending()
                 val useFixedSurface = usesFixedSurface(context, settings)
                 val hasAccess = CardState.hasAccess(context)
                 val privacy = NotificationPrivacy.read(context)
-                val snapshot = if (hasAccess) privacy.cards(NotificationListener.snapshot(), settings) else emptyList()
+                val hidden = screenInteractive && !settings.showWhenScreenOn
+                val cards = if (hasAccess && !hidden) privacy.cards(NotificationListener.snapshot(), settings) else emptyList()
+                val music = if (hasAccess && !hidden) privacy.music(CardState.value.music, settings) else null
                 val scale = WidgetRows.scaleFactor(settings.widgetScale)
                 ids.forEach { widgetId ->
                     try {
                         val options = manager.getAppWidgetOptions(widgetId)
-                        val hidden = screenInteractive && !settings.showWhenScreenOn
-                        val cards = if (hidden) emptyList() else snapshot
-                        val music = if (!hidden && settings.musicPillEnabled && hasAccess) privacy.music(CardState.value.music, settings) else null
                         val size = WidgetRenderer.sizeFor(options)
                         val width = size.first
                         val height = size.second

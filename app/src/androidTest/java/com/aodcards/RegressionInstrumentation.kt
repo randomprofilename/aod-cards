@@ -254,6 +254,7 @@ class RegressionInstrumentation : Instrumentation() {
             "privacy" to ::checkPrivacy,
             "widget unlock interaction" to ::checkWidgetUnlockInteraction,
             "widget editor interaction" to ::checkWidgetEditorInteraction,
+            "Wake policy" to ::checkWakePolicy,
             "Card removal transitions" to ::checkCardRemoval,
             "Samsung first frame" to ::checkSurfaceFrames,
             "refresh queue" to ::checkRefreshQueue,

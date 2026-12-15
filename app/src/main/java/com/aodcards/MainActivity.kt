@@ -420,8 +420,17 @@ class MainActivity : Activity() {
         return R.string.animation_duration_hint
     }
 
+    private lateinit var wakePermissionLink: View
+
+    private fun updateWakePermission() {
+        wakePermissionLink.visibility = if (settings.wakeScreen &&
+            !getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+            View.VISIBLE else View.GONE
+    }
+
     override fun onResume() {
         super.onResume()
+        updateWakePermission()
         refreshAnimationControls?.invoke()
         val enabled = CardState.hasAccess(this)
         notificationStatus.text = if (enabled) getString(R.string.localized_017) else getString(R.string.localized_018)
@@ -650,6 +659,23 @@ class MainActivity : Activity() {
             NotificationListener.refreshSnapshot(this)
             renderPreview()
         }
+        addSeparator(behaviorCard)
+        behaviorCard.addView(switchRow(getString(R.string.wake_screen), getString(R.string.wake_screen_hint), settings.wakeScreen) {
+            settings.wakeScreen = it
+            updateWakePermission()
+            if (it && wakePermissionLink.visibility == View.VISIBLE) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
+        }, wrap())
+        wakePermissionLink = text(getString(R.string.wake_permission), 14f, BLUE, true).apply {
+            minimumHeight = dp(48)
+            gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener {
+                startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName))
+            }
+        }
+        behaviorCard.addView(wakePermissionLink, wrap())
         addSeparator(behaviorCard)
         behaviorCard.addView(switchRow(getString(R.string.show_on_screen_on), getString(R.string.show_on_screen_on_hint), settings.showWhenScreenOn) {
             settings.showWhenScreenOn = it
