@@ -253,6 +253,7 @@ class RegressionInstrumentation : Instrumentation() {
             "privacy" to ::checkPrivacy,
             "widget unlock interaction" to ::checkWidgetUnlockInteraction,
             "widget editor interaction" to ::checkWidgetEditorInteraction,
+            "Samsung first frame" to ::checkSurfaceFrames,
             "refresh queue" to ::checkRefreshQueue,
             "optimized rendering" to ::checkOptimizedRendering,
             "localization" to ::checkLocalization,
@@ -406,6 +407,12 @@ class RegressionInstrumentation : Instrumentation() {
             val picture = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
             val sensitive = card("secret").copy(text = "SYNTHETIC-SECRET", senderImage = picture,
                 previewImage = picture, lockscreenVisibility = private)
+            val guarded = NotificationPrivacy.guardReplacement(sensitive.copy(lockscreenVisibilityOverride = noOverride), public, private)
+            check(guarded.lockscreenVisibility == private && guarded.lockscreenVisibilityOverride == private)
+            check(allowed.cards(listOf(guarded), settings).single().text.isEmpty())
+            val hidden = NotificationPrivacy.guardReplacement(guarded, public, secret)
+            check(allowed.cards(listOf(NotificationPrivacy.guardReplacement(hidden, public, noOverride)), settings).isEmpty())
+            check(allowed.cards(listOf(NotificationPrivacy.guardReplacement(guarded, secret, public)), settings).isEmpty())
             val redacted = locked.cards(listOf(sensitive), settings).single()
             check(redacted.senderName == null && redacted.senderImage == null &&
                 redacted.previewImage == null && redacted.text.isEmpty() && redacted.title.isEmpty())
@@ -436,6 +443,29 @@ class RegressionInstrumentation : Instrumentation() {
             settings.musicPillEnabled = previous.music
             settings.blockedPackages = previous.blocked
         }
+    }
+
+    private val viewport get() = targetContext.resources.getInteger(R.integer.lockstar_fixed_viewport_edge_px)
+    private val blurWidth get() = targetContext.resources.getInteger(R.integer.lockstar_fixed_blur_bitmap_width_px)
+    private val cardHeight get() = targetContext.resources.getInteger(R.integer.lockstar_fixed_card_bitmap_height_px)
+    private val blurHeight get() = targetContext.resources.getInteger(R.integer.lockstar_fixed_aux_bitmap_height_px)
+
+    private fun checkSurfaceFrames() {
+        fun verify(resource: Int, width: Int, height: Int) {
+            val view = View(targetContext)
+            val bounds = android.animation.AnimatorInflater.loadAnimator(targetContext, resource)
+                as android.animation.AnimatorSet
+            bounds.setTarget(view)
+            for (time in listOf(0L, bounds.totalDuration, 0L)) {
+                bounds.currentPlayTime = time
+                check(view.width == width && view.height == height) {
+                    "Unexpected surface at ${time}ms: ${view.width} x ${view.height}, expected $width x $height"
+                }
+            }
+        }
+        verify(R.animator.widget_surface_bounds, viewport, viewport)
+        verify(R.animator.widget_blur_card_bounds, blurWidth, cardHeight)
+        verify(R.animator.widget_blur_check_box_bounds, blurWidth, blurHeight)
     }
 
     private fun checkRefreshQueue() {
@@ -1422,7 +1452,7 @@ class RegressionInstrumentation : Instrumentation() {
             fun drawWithoutMeasure() {
                 check(button.measuredWidth == 0 && button.measuredHeight == 0)
                 button.left = 0; button.top = 0
-                button.right = SamsungWidgetSurface.VIEWPORT; button.bottom = SamsungWidgetSurface.VIEWPORT
+                button.right = viewport; button.bottom = viewport
                 drawableFrame.eraseColor(android.graphics.Color.TRANSPARENT)
                 button.draw(Canvas(drawableFrame))
                 drawableFrame.getPixels(drawablePixels, 0, drawableFrame.width,
@@ -1448,7 +1478,7 @@ class RegressionInstrumentation : Instrumentation() {
             val rtlButton = WidgetRenderer.createLiveViews(rtlContext, settings, 1f, 398, 289,
                 false, surfacePlan, useFixedSurface = true).apply(rtlContext, FrameLayout(rtlContext))
             rtlButton.left = 0; rtlButton.top = 0
-            rtlButton.right = SamsungWidgetSurface.VIEWPORT; rtlButton.bottom = SamsungWidgetSurface.VIEWPORT
+            rtlButton.right = viewport; rtlButton.bottom = viewport
             drawableFrame.eraseColor(android.graphics.Color.TRANSPARENT)
             rtlButton.draw(Canvas(drawableFrame))
             drawableFrame.getPixels(drawablePixels, 0, drawableFrame.width,
@@ -1479,13 +1509,13 @@ class RegressionInstrumentation : Instrumentation() {
                 val musicBitmap = blurred.getChildAt(cardCount)
                 val overflowBitmap = blurred.getChildAt(cardCount + 1)
                 // Apply the bounds animator's final values without a host measure/layout pass.
-                blurred.right = SamsungWidgetSurface.VIEWPORT
-                blurred.bottom = SamsungWidgetSurface.VIEWPORT
+                blurred.right = viewport
+                blurred.bottom = viewport
                 for (index in 0 until blurred.childCount) {
                     val child = blurred.getChildAt(index) as android.widget.CheckBox
-                    child.right = SamsungBlurWidgetSurface.BITMAP_WIDTH
-                    child.bottom = if (index < cardCount) SamsungBlurWidgetSurface.CARD_BITMAP_HEIGHT
-                    else SamsungBlurWidgetSurface.BITMAP_HEIGHT
+                    child.right = blurWidth
+                    child.bottom = if (index < cardCount) cardHeight
+                    else blurHeight
                     val layer = checkNotNull(child.buttonDrawable)
                     check(layer.intrinsicWidth == child.width && layer.intrinsicHeight == child.height)
                 }
@@ -1906,7 +1936,13 @@ class RegressionInstrumentation : Instrumentation() {
             field("listenerConnected").setBoolean(service, true)
             val other = source(701)
             CardState.publish(oldSnapshot.copy(cards = listOf(first, first.copy(key = other.key))))
-            service.onNotificationPosted(other)
+            val keys = CardState.value.cards.map { it.key }
+            val revision = queue.revision
+            repeat(3) { service.onNotificationPosted(other) }
+            check(queue.revision == revision) { "Replacement cancelled unrelated parses" }
+            check(CardState.value.cards.map { it.key } == keys) { "Replacement interrupted the card stack" }
+            service.onNotificationRemoved(other)
+            check(CardState.value.cards == listOf(first))
             check(parse(custom)?.previewImage === first.previewImage) { "Unrelated update discarded the custom cache" }
 
             val parcel = android.os.Parcel.obtain()

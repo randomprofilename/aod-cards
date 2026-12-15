@@ -236,20 +236,41 @@ class NotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         markSourceChanged(sbn.key)
         synchronized(cardCache) { cardCache.remove(sbn.key) }
-        val replaces = CardState.value.cards.any { it.key == sbn.key }
-        if (replaces) {
-            WidgetLayout.clearCache()
-            CardState.publish(CardState.value.copy(cards = CardState.value.cards.filterNot { it.key == sbn.key }, music = null))
-            AodCardsWidgetProvider.renderAll(this)
+        val snapshot = CardState.value
+        val old = snapshot.cards.firstOrNull { it.key == sbn.key }
+        scheduleRefresh()
+        if (old == null) return
+
+        // Keep the last complete frame until parsing finishes, unless it is no longer safe.
+        val policy = NotificationPrivacy.read(this)
+        val prefs = SettingsRepository(this)
+        val rank = Ranking()
+        val visibilityOverride = if (currentRanking?.getRanking(sbn.key, rank) == true)
+            rank.lockscreenVisibilityOverride else Notification.VISIBILITY_PRIVATE
+        val guarded = NotificationPrivacy.guardReplacement(old, sbn.notification.visibility, visibilityOverride)
+        val replacement = if (!isVisibleNotificationUser(sbn) ||
+            isMediaNotification(sbn.notification)) null
+        else policy.cards(listOf(guarded), prefs).singleOrNull()
+        if (replacement != old) {
+            CardState.publish(snapshot.copy(cards = snapshot.cards.mapNotNull {
+                if (it.key == sbn.key) replacement else it
+            }))
+            if (replacement != guarded) {
+                WidgetLayout.clearCache()
+                AodCardsWidgetProvider.renderAll(this)
+            }
         }
-        scheduleRefresh(invalidate = replaces)
     }
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         markSourceChanged(sbn.key)
         // Removal must not wait for image decoding, nor be undone by an old parse.
         scheduleRefresh(invalidate = true)
         synchronized(cardCache) { cardCache.remove(sbn.key) }
-        CardState.publish(CardState.value.copy(cards = CardState.value.cards.filterNot { it.key == sbn.key }, music = null))
+        val snapshot = CardState.value
+        val cards = snapshot.cards.filterNot { it.key == sbn.key }
+        val music = snapshot.music?.takeUnless { it.packageName == sbn.packageName && isMediaNotification(sbn.notification) }
+        if (cards.size == snapshot.cards.size && music == snapshot.music) return
+        CardState.publish(snapshot.copy(cards = cards, music = music))
         WidgetLayout.clearCache()
         AodCardsWidgetProvider.renderAll(this)
     }
@@ -332,7 +353,7 @@ class NotificationListener : NotificationListenerService() {
             val music = privacy.music(candidate?.copy(lockscreenAllowed = mediaAllowed), prefs)
             if (music == null) MusicSessionSnapshot.clearCache()
             val blockedPackages = prefs.blockedPackages
-            val parsed = active.asSequence()
+            val parsedByKey = active.asSequence()
                 .filterNot { isMediaNotification(it.notification) }
                 .mapIndexedNotNull { index, sbn ->
                     if (token != refreshQueue.revision || !isVisibleNotificationUser(sbn)) return@mapIndexedNotNull null
@@ -365,19 +386,25 @@ class NotificationListener : NotificationListenerService() {
                         isSystemGroupSummary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0
                     )?.let { sbn to it }
                 }
-                .toList()
+                .associate { (sbn, card) -> sbn.key to card }
             refreshHandler.post {
                 if (token == refreshQueue.revision && listenerConnected && CardState.hasAccess(this)) {
                     val latestPolicy = NotificationPrivacy.read(this)
                     val latestPrefs = SettingsRepository(this)
                     val latestRanking = currentRanking
-                    val currentCards = parsed.filter { (_, card) -> (sourceChanges[card.key] ?: 0L) == (changes[card.key] ?: 0L) }
-                        .mapNotNull { (sbn, card) ->
-                            val rank = Ranking()
-                            val updated = card.copy(lockscreenVisibilityOverride = if (latestRanking?.getRanking(card.key, rank) == true)
-                                rank.lockscreenVisibilityOverride else Notification.VISIBILITY_PRIVATE)
-                            latestPolicy.cards(listOf(updated), latestPrefs).singleOrNull()?.let { sbn to it }
-                        }
+                    // A replacement only supersedes its own parse. Keep the guarded
+                    // frame for that key until the queued follow-up completes.
+                    val published = CardState.value.cards.associateBy { it.key }
+                    val currentCards = active.mapNotNull { sbn ->
+                        val changed = sourceChanges[sbn.key] != changes[sbn.key]
+                        val card = (if (changed) published else parsedByKey)[sbn.key] ?: return@mapNotNull null
+                        val rank = Ranking()
+                        val override = if (latestRanking?.getRanking(sbn.key, rank) == true)
+                            rank.lockscreenVisibilityOverride else Notification.VISIBILITY_PRIVATE
+                        val updated = if (changed) NotificationPrivacy.guardReplacement(card, card.lockscreenVisibility, override)
+                            else card.copy(lockscreenVisibilityOverride = override)
+                        latestPolicy.cards(listOf(updated), latestPrefs).singleOrNull()?.let { sbn to it }
+                    }
                     val groupsWithChildren = currentCards.asSequence().filter { (sbn, _) ->
                         sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY == 0 && sbn.isGroup
                     }.map { (sbn, _) -> Triple(sbn.packageName, sbn.user, sbn.groupKey) }.toSet()
@@ -385,9 +412,11 @@ class NotificationListener : NotificationListenerService() {
                         sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 &&
                             Triple(sbn.packageName, sbn.user, sbn.groupKey) in groupsWithChildren
                     }.map { it.second }
-                    val sourceChanged = active.any { (sourceChanges[it.key] ?: 0L) != (changes[it.key] ?: 0L) }
+                    val musicSourceChanged = music != null && active.any {
+                        it.packageName == music.packageName && sourceChanges[it.key] != changes[it.key]
+                    }
                     CardState.publish(CardsSnapshot(visible,
-                        latestPolicy.music(music.takeUnless { sourceChanged || parsingRankingRevision != rankingRevision }, latestPrefs), ConnectionState.CONNECTED,
+                        latestPolicy.music(music.takeUnless { musicSourceChanged || parsingRankingRevision != rankingRevision }, latestPrefs), ConnectionState.CONNECTED,
                         System.currentTimeMillis(), active.map { it.packageName }.toSet(),
                         active.count { it.packageName in blockedPackages }))
                     val activeKeys = active.mapTo(hashSetOf()) { it.key }

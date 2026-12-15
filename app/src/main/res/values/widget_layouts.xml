@@ -1,4 +1,30 @@
 <resources>
+    <!-- LockStar can skip layout after a display switch, leaving a child at
+         zero size even when RemoteViews supplies the correct layout parameters.
+         semSetViewObjectAnimator passes only a view ID and an animator resource
+         ID to the host. We cannot pass measured right/bottom values at runtime.
+         Each XML animator therefore restores fixed pixel bounds on both its
+         first and last frames. Removing these bounds requires another way to
+         size the views when the host skips layout. -->
+
+    <!-- The tested 4096 px viewport gives headroom on either axis.
+         The parent clips to the slot. This sets View
+         bounds only and does not allocate a 4096 x 4096 bitmap. -->
+    <integer name="lockstar_fixed_viewport_edge_px">4096</integer>
+
+    <!-- The exact sizes are tunable. Each blur layer uses the same dimensions
+         for its bitmap and animated view so one scale transform maps both
+         the content and the blur background to the measured rectangle. -->
+    <!-- The shared width matches the observed 1024 px host slot, so layers
+         that fill that slot need no horizontal scaling. -->
+    <integer name="lockstar_fixed_blur_bitmap_width_px">1024</integer>
+    <!-- Music, overflow and stack edges share a 2:1 buffer (2 MiB in ARGB_8888).
+         More vertical samples than a single card allow for taller regions. -->
+    <integer name="lockstar_fixed_aux_bitmap_height_px">512</integer>
+    <!-- Each visible card needs its own buffer. 192 rows cost 768 KiB per card
+         at this width and also set the unscaled blur corner radius to 96 px. -->
+    <integer name="lockstar_fixed_card_bitmap_height_px">192</integer>
+
     <!-- Distinct IDs force hosts to replace the tree when tap behavior changes. -->
     <item name="widget_cards_dynamic_passive" type="layout">@layout/widget_cards_grouped</item>
     <item name="widget_cards_dynamic_tap_unlock" type="layout">@layout/widget_cards_grouped</item>

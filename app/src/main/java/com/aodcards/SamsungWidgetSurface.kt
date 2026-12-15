@@ -8,7 +8,6 @@ import kotlin.math.roundToInt
 
 /** Samsung-only recovery for a host that stops measuring its remote child. */
 internal object SamsungWidgetSurface {
-    const val VIEWPORT = 4096
     private const val MAX_PIXELS = 4L * 1024 * 1024
     internal val boundsAnimator by lazy {
         runCatching {
@@ -18,8 +17,10 @@ internal object SamsungWidgetSurface {
     }
     val available: Boolean get() = boundsAnimator != null
 
-    fun supportsSize(width: Int, height: Int) = width in 1..VIEWPORT && height in 1..VIEWPORT &&
-        width.toLong() * height <= MAX_PIXELS
+    fun supportsSize(context: Context, width: Int, height: Int): Boolean {
+        val viewport = context.resources.getInteger(R.integer.lockstar_fixed_viewport_edge_px)
+        return width in 1..viewport && height in 1..viewport && width.toLong() * height <= MAX_PIXELS
+    }
 
     fun create(context: Context, settings: SettingsRepository, frame: Bitmap?,
         widthDp: Int, heightDp: Int, editorPreview: Boolean = false): RemoteViews? {
@@ -27,7 +28,7 @@ internal object SamsungWidgetSurface {
         val density = context.resources.displayMetrics.density
         val width = (widthDp * density).roundToInt()
         val height = (heightDp * density).roundToInt()
-        if (!supportsSize(width, height)) return null
+        if (!supportsSize(context, width, height)) return null
         val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
             R.layout.widget_cards_intrinsic_tap_unlock else R.layout.widget_cards_intrinsic,
             LockStarLauncher.rootOverride(settings))

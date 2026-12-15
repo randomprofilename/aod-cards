@@ -1,10 +1,11 @@
+<!-- LockStar reapplies these bounds on every update. Never start at zero size. -->
 <set xmlns:android="http://schemas.android.com/apk/res/android" android:ordering="together">
     <objectAnimator android:propertyName="left" android:valueFrom="0" android:valueTo="0"
         android:valueType="intType" android:duration="1" />
     <objectAnimator android:propertyName="top" android:valueFrom="0" android:valueTo="0"
         android:valueType="intType" android:duration="1" />
-    <objectAnimator android:propertyName="right" android:valueFrom="0" android:valueTo="4096"
+    <objectAnimator android:propertyName="right" android:valueFrom="@integer/lockstar_fixed_viewport_edge_px" android:valueTo="@integer/lockstar_fixed_viewport_edge_px"
         android:valueType="intType" android:duration="1" />
-    <objectAnimator android:propertyName="bottom" android:valueFrom="0" android:valueTo="4096"
+    <objectAnimator android:propertyName="bottom" android:valueFrom="@integer/lockstar_fixed_viewport_edge_px" android:valueTo="@integer/lockstar_fixed_viewport_edge_px"
         android:valueType="intType" android:duration="1" />
 </set>

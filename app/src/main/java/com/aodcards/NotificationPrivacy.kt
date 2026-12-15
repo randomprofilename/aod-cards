@@ -52,6 +52,17 @@ internal data class NotificationPrivacy(
                 enabled(settingNames[1]) && disabled and DevicePolicyManager.KEYGUARD_DISABLE_UNREDACTED_NOTIFICATIONS == 0)
         } catch (_: Exception) { NotificationPrivacy(true, false, false) }
 
+        // The screen can lock before the worker finishes. Preserve both restrictions.
+        fun guardReplacement(old: NotificationCard, visibility: Int, visibilityOverride: Int) = old.copy(
+            lockscreenVisibility = minOf(old.lockscreenVisibility, visibility),
+            lockscreenVisibilityOverride = when {
+                old.lockscreenVisibilityOverride == Notification.VISIBILITY_SECRET -> Notification.VISIBILITY_SECRET
+                visibilityOverride == Notification.VISIBILITY_SECRET -> Notification.VISIBILITY_SECRET
+                visibilityOverride == Notification.VISIBILITY_PRIVATE -> Notification.VISIBILITY_PRIVATE
+                else -> old.lockscreenVisibilityOverride
+            }
+        )
+
         fun redact(card: NotificationCard, mode: Int): NotificationCard = when (mode) {
             1 -> card.copy(title = "", text = "", previewImage = null, conversationTitle = null,
                 senderImage = card.senderImage.takeUnless { card.isBigPicture })

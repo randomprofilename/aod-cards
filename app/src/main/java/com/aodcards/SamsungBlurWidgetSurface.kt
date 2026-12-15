@@ -13,11 +13,6 @@ import kotlin.math.roundToInt
 
 /** Keeps the LockStar slot full size while each notification CheckBox owns its own blur background. */
 internal object SamsungBlurWidgetSurface {
-    // Keep in sync with widget_blur_check_box_bounds.xml.
-    internal const val BITMAP_WIDTH = 1024
-    internal const val BITMAP_HEIGHT = 512
-    internal const val CARD_BITMAP_HEIGHT = 192
-
     private data class BlurApi(
         val builder: java.lang.reflect.Constructor<*>,
         val setRadius: java.lang.reflect.Method,
@@ -49,7 +44,7 @@ internal object SamsungBlurWidgetSurface {
         hasMusic: Boolean, hasOverflow: Boolean): RemoteViews? {
         val blur = api ?: return null
         val animate = SamsungWidgetSurface.boundsAnimator ?: return null
-        if (!SamsungWidgetSurface.supportsSize(root.width, root.height)) return null
+        if (!SamsungWidgetSurface.supportsSize(context, root.width, root.height)) return null
         fun boundsOf(child: View) = Rect(0, 0, child.width, child.height).also {
             root.offsetDescendantRectToMyCoords(child, it)
         }
@@ -57,10 +52,13 @@ internal object SamsungBlurWidgetSurface {
         val bounds = boundsOf(panel)
         if (bounds.isEmpty || !Rect(0, 0, root.width, root.height).contains(bounds)) return null
 
+        val bitmapWidth = context.resources.getInteger(R.integer.lockstar_fixed_blur_bitmap_width_px)
+        val cardHeight = context.resources.getInteger(R.integer.lockstar_fixed_card_bitmap_height_px)
+        val layerHeight = context.resources.getInteger(R.integer.lockstar_fixed_aux_bitmap_height_px)
         val density = context.resources.displayMetrics.density
         val info = blur.builder.newInstance(0) // BLUR_MODE_WINDOW
         blur.setRadius.invoke(info, (44f * density).roundToInt())
-        blur.setCornerRadius.invoke(info, CARD_BITMAP_HEIGHT / 2f)
+        blur.setCornerRadius.invoke(info, cardHeight / 2f)
         blur.setColor.invoke(info, settings.cardTheme.colorContext(context).getColor(R.color.notification_card_blur_fill))
         val blurInfo = blur.build.invoke(info)
         val views = RemoteViews(context.packageName, if (settings.tapToUnlockEnabled)
@@ -81,20 +79,20 @@ internal object SamsungBlurWidgetSurface {
 
         fun bitmapLayer(area: Rect, card: Boolean = false, draw: (Canvas) -> Unit = root::draw): RemoteViews {
             val id = R.id.widget_blur_layer
-            val bitmapHeight = if (card) CARD_BITMAP_HEIGHT else BITMAP_HEIGHT
+            val bitmapHeight = if (card) cardHeight else layerHeight
             val animator = if (card) R.animator.widget_blur_card_bounds else R.animator.widget_blur_check_box_bounds
-            val bitmap = Bitmap.createBitmap(BITMAP_WIDTH, bitmapHeight, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
             bitmap.density = Bitmap.DENSITY_NONE
             val canvas = Canvas(bitmap)
-            canvas.scale(BITMAP_WIDTH.toFloat() / area.width(), bitmapHeight.toFloat() / area.height())
+            canvas.scale(bitmapWidth.toFloat() / area.width(), bitmapHeight.toFloat() / area.height())
             canvas.translate(-area.left.toFloat(), -area.top.toFloat())
             draw(canvas)
             return RemoteViews(context.packageName, R.layout.widget_blur_layer).apply {
-                setViewLayoutWidth(id, BITMAP_WIDTH.toFloat(), px)
+                setViewLayoutWidth(id, bitmapWidth.toFloat(), px)
                 setViewLayoutHeight(id, bitmapHeight.toFloat(), px)
                 setFloat(id, "setPivotX", 0f)
                 setFloat(id, "setPivotY", 0f)
-                setFloat(id, "setScaleX", area.width().toFloat() / BITMAP_WIDTH)
+                setFloat(id, "setScaleX", area.width().toFloat() / bitmapWidth)
                 setFloat(id, "setScaleY", area.height().toFloat() / bitmapHeight)
                 setFloat(id, "setTranslationX", area.left.toFloat())
                 setFloat(id, "setTranslationY", area.top.toFloat())
