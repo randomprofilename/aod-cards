@@ -57,6 +57,11 @@ internal data class WidgetUpdateKey(
         fun create(context: Context, cards: List<NotificationCard>, music: MusicTrack?,
             settings: SettingsRepository, width: Int, height: Int, hasAccess: Boolean): WidgetUpdateKey {
             val (visibleCards, visibleMusic) = WidgetRenderModel.prepare(cards, settings, music, context)
+            return fromPrepared(context, visibleCards, visibleMusic, settings, width, height, hasAccess)
+        }
+
+        fun fromPrepared(context: Context, visibleCards: List<NotificationCard>, visibleMusic: MusicTrack?,
+            settings: SettingsRepository, width: Int, height: Int, hasAccess: Boolean): WidgetUpdateKey {
             return WidgetUpdateKey(
                 visibleCards.map { CardRevision(it.layoutContent(),
                     ImageRevision.of(it.previewImage), ImageRevision.of(it.senderImage)) },

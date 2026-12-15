@@ -261,7 +261,12 @@ class NotificationListener : NotificationListenerService() {
             }
         }
     }
-    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+    override fun onNotificationRemoved(sbn: StatusBarNotification) = removeNotification(sbn, false)
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap, reason: Int) =
+        removeNotification(sbn, shouldAnimateRemoval(reason))
+
+    private fun removeNotification(sbn: StatusBarNotification, animate: Boolean) {
         markSourceChanged(sbn.key)
         // Removal must not wait for image decoding, nor be undone by an old parse.
         scheduleRefresh(invalidate = true)
@@ -272,7 +277,7 @@ class NotificationListener : NotificationListenerService() {
         if (cards.size == snapshot.cards.size && music == snapshot.music) return
         CardState.publish(snapshot.copy(cards = cards, music = music))
         WidgetLayout.clearCache()
-        AodCardsWidgetProvider.renderAll(this)
+        AodCardsWidgetProvider.renderAll(this, removed = if (animate) snapshot.cards.firstOrNull { it.key == sbn.key } else null)
     }
     override fun onNotificationRankingUpdate(rankingMap: RankingMap) {
         rankingRevision++
@@ -850,6 +855,10 @@ class NotificationListener : NotificationListenerService() {
 
 
     companion object {
+        // Apps cancel notifications after remote reads. System policy removals must clear immediately.
+        internal fun shouldAnimateRemoval(reason: Int) =
+            reason == REASON_CANCEL || reason == REASON_APP_CANCEL || reason == REASON_APP_CANCEL_ALL
+
         @Volatile private var active: NotificationListener? = null
         fun snapshot(): List<NotificationCard> = CardState.value.cards
         fun isScreenInteractive(context: Context): Boolean =

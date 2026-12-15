@@ -1,4 +1,12 @@
 <resources>
+    <string name="animation_duration">Animation duration</string>
+    <string name="animation_duration_hint">Time per effect at the current system scale.</string>
+    <string name="animation_unsupported">Card animations require a compatible Samsung foldable.</string>
+    <string name="animation_screen_on">Turn off “Show notifications when the screen is on” to enable animations.</string>
+    <string name="animation_size">Reduce the widget size to enable animations.</string>
+    <string name="animation_off">Off</string>
+    <string name="animation_system_off">Off in Android</string>
+    <string name="animation_ms">%1$d ms</string>
     <string name="card_theme">Card theme</string>
     <string name="card_theme_light">Light</string>
     <string name="card_theme_dark">Dark</string>

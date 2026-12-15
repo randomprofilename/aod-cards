@@ -1,0 +1,14 @@
+<!-- LockStar reapplies these bounds on every update. Never start at zero size. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:ordering="together">
+    <objectAnimator android:propertyName="left" android:valueFrom="0" android:valueTo="0"
+        android:valueType="intType" android:duration="1" />
+    <objectAnimator android:propertyName="top" android:valueFrom="0" android:valueTo="0"
+        android:valueType="intType" android:duration="1" />
+    <objectAnimator android:propertyName="right" android:valueFrom="@integer/lockstar_fixed_blur_bitmap_width_px" android:valueTo="@integer/lockstar_fixed_blur_bitmap_width_px"
+        android:valueType="intType" android:duration="1" />
+    <objectAnimator android:propertyName="bottom" android:valueFrom="@integer/lockstar_fixed_card_bitmap_height_px" android:valueTo="@integer/lockstar_fixed_card_bitmap_height_px"
+        android:valueType="intType" android:duration="1" />
+    <!-- The initial pivot comes from the previous on-screen position. -->
+    <objectAnimator android:propertyName="pivotY" android:valueTo="0.0" android:valueType="floatType"
+        android:interpolator="@android:interpolator/linear_out_slow_in" android:duration="@integer/widget_card_transition_ms" />
+</set>

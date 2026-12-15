@@ -33,7 +33,8 @@ object WidgetRenderer {
     internal fun createLiveViews(context: Context, settings: SettingsRepository, scale: Float,
         width: Int, height: Int, screenInteractive: Boolean, plan: WidgetRenderModel,
         useFixedSurface: Boolean, useSamsungBoundsSurface: Boolean = true,
-        useSamsungBlur: Boolean = false): RemoteViews {
+        useSamsungBlur: Boolean = false, animations: Map<Int, Int> = emptyMap(),
+        oldTops: Map<String, Int> = emptyMap(), recordTop: ((Int, Int) -> Unit)? = null, afterExit: WidgetRenderModel? = null): RemoteViews {
         if (useFixedSurface) {
             val hidden = screenInteractive && !settings.showWhenScreenOn
             val empty = hidden || plan.cards.isEmpty() && plan.music == null && plan.overflow == 0
@@ -46,7 +47,22 @@ object WidgetRenderer {
                     SamsungBlurWidgetSurface.available) {
                     runCatching {
                         val root = layoutSurface(context, content, width, height)
-                        SamsungBlurWidgetSurface.create(context, settings, root, plan.music != null, plan.overflow > 0)
+                        // Measure the final stack now so both animations run on the host's clock.
+                        val destinations = afterExit?.takeIf { it.cards.isNotEmpty() }?.let { next ->
+                            val nextRoot = layoutSurface(context, createViews(context, next.cards, settings,
+                                next.music, scale, width, height, plan = next), width, height)
+                            val panel = nextRoot.findViewById<ViewGroup>(R.id.widget_notification_container)
+                            next.cards.mapIndexed { i, card ->
+                                val shell = panel.getChildAt(i).findViewById<View>(R.id.card_shell)
+                                val rect = android.graphics.Rect()
+                                shell.getDrawingRect(rect)
+                                nextRoot.offsetDescendantRectToMyCoords(shell, rect)
+                                card.key to rect.top
+                            }.toMap()
+                        }.orEmpty()
+                        SamsungBlurWidgetSurface.create(context, settings, root, plan.music != null, plan.overflow > 0,
+                            animations, plan.cards.map { oldTops[it.key] }, recordTop,
+                            plan.cards.map { destinations[it.key] })
                     }.onFailure { android.util.Log.w("AODCards", "Could not build per-card blur", it) }
                         .getOrNull()?.let { return it }
                 }

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
+import android.service.notification.NotificationListenerService
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -253,6 +254,7 @@ class RegressionInstrumentation : Instrumentation() {
             "privacy" to ::checkPrivacy,
             "widget unlock interaction" to ::checkWidgetUnlockInteraction,
             "widget editor interaction" to ::checkWidgetEditorInteraction,
+            "Card removal transitions" to ::checkCardRemoval,
             "Samsung first frame" to ::checkSurfaceFrames,
             "refresh queue" to ::checkRefreshQueue,
             "optimized rendering" to ::checkOptimizedRendering,
@@ -450,7 +452,50 @@ class RegressionInstrumentation : Instrumentation() {
     private val cardHeight get() = targetContext.resources.getInteger(R.integer.lockstar_fixed_card_bitmap_height_px)
     private val blurHeight get() = targetContext.resources.getInteger(R.integer.lockstar_fixed_aux_bitmap_height_px)
 
+    private fun checkCardRemoval() {
+        for (reason in listOf(NotificationListenerService.REASON_CANCEL,
+            NotificationListenerService.REASON_APP_CANCEL, NotificationListenerService.REASON_APP_CANCEL_ALL)) {
+            check(NotificationListener.shouldAnimateRemoval(reason))
+        }
+        for (reason in listOf(NotificationListenerService.REASON_CHANNEL_BANNED,
+            NotificationListenerService.REASON_PROFILE_TURNED_OFF, NotificationListenerService.REASON_CANCEL_ALL, -1)) {
+            check(!NotificationListener.shouldAnimateRemoval(reason))
+        }
+        check(AodCardsWidgetProvider.exitDelayMs(200, .5f) == 215L)
+        check(AodCardsWidgetProvider.exitDelayMs(200, 1f) == 380L)
+        check(AodCardsWidgetProvider.exitDelayMs(200, 2f) == 710L)
+
+        val ids = listOf("A", "B", "C")
+        fun key(names: List<String>) = WidgetUpdateKey.create(isolated,
+            names.map { card(it).copy(packageName = "test.$it") }, null, settings, 398, 1000, true)
+        val frame = AodCardsWidgetProvider.Companion.Rendered(key(ids), false, ids, emptyMap(),
+            NotificationPrivacy.read(isolated))
+        val afterA = key(ids.drop(1))
+        val afterB = key(ids.drop(2))
+        check(frame.canAnimate(afterA, false))
+        val pending = frame.copy(exitTarget = afterA)
+        val renamed = frame.copy(tops = mapOf("A" to 10, "C" to 90)).syncSlots(listOf("D", "B", "A"))
+        check(renamed.slots == listOf("D", "B", "A"))
+        check(renamed.tops == mapOf("D" to 10, "A" to 90))
+        check(pending.syncSlots(ids.drop(1)) === pending)
+        check(pending.canAnimate(afterA, true))
+        check(!pending.canAnimate(afterB, false))
+        check(!pending.canAnimate(afterB, true))
+    }
+
     private fun checkSurfaceFrames() {
+        check(MainActivity.durationText(isolated, 0, 1f) == isolated.getString(R.string.animation_off))
+        check(MainActivity.durationText(isolated, 200, 0f) == isolated.getString(R.string.animation_system_off))
+        for ((scale, ms) in listOf(.5f to 100, 1f to 200, 2f to 400)) {
+            check(MainActivity.durationText(isolated, 200, scale) == isolated.getString(R.string.animation_ms, ms))
+        }
+        val originalDuration = settings.animationDurationMs
+        try {
+            for (ms in 0..500 step 100) {
+                settings.animationDurationMs = ms
+                check(SettingsRepository(isolated).animationDurationMs == ms)
+            }
+        } finally { settings.animationDurationMs = originalDuration }
         fun verify(resource: Int, width: Int, height: Int) {
             val view = View(targetContext)
             val bounds = android.animation.AnimatorInflater.loadAnimator(targetContext, resource)
@@ -463,6 +508,66 @@ class RegressionInstrumentation : Instrumentation() {
                 }
             }
         }
+        val layer = android.widget.CheckBox(targetContext)
+        val enter = android.animation.AnimatorInflater.loadAnimator(targetContext, R.animator.widget_card_enter)
+            as android.animation.AnimatorSet
+        enter.setTarget(layer)
+        for (ms in listOf(0L, enter.totalDuration / 4, enter.totalDuration / 2, enter.totalDuration)) {
+            enter.currentPlayTime = ms
+            check(layer.width == blurWidth && layer.height == cardHeight && layer.alpha >= .65f)
+            if (ms == 0L) check(layer.top > 0 && layer.alpha < 1f)
+        }
+        check(layer.top == 0 && layer.alpha == 1f)
+        for (resource in listOf(R.animator.widget_card_appear, R.animator.widget_card_exit)) {
+            val fade = android.animation.AnimatorInflater.loadAnimator(targetContext, resource)
+                as android.animation.AnimatorSet
+            fade.setTarget(layer)
+            val start = if (resource == R.animator.widget_card_exit) 1f else 0f
+            fade.currentPlayTime = 0L
+            check(layer.alpha == start)
+            fade.currentPlayTime = fade.totalDuration / 2
+            check(layer.alpha > 0f && layer.alpha < 1f)
+            fade.currentPlayTime = fade.totalDuration
+            check(layer.alpha == 1f - start && layer.height == cardHeight)
+        }
+        for ((delta, scale) in listOf(-170 to .75f, 245 to 1.3f)) {
+            layer.scaleY = scale
+            layer.pivotY = SamsungBlurWidgetSurface.movePivot(delta, scale)
+            val move = android.animation.AnimatorInflater.loadAnimator(targetContext, R.animator.widget_card_move)
+                as android.animation.AnimatorSet
+            move.setTarget(layer)
+            move.currentPlayTime = 0L
+            check(kotlin.math.abs(layer.pivotY * (1f - scale) - delta) < .1f)
+            move.currentPlayTime = move.totalDuration / 2
+            check(kotlin.math.abs(layer.pivotY * (1f - scale)) in .1f..kotlin.math.abs(delta.toFloat()))
+            move.currentPlayTime = move.totalDuration
+            check(layer.pivotY == 0f)
+        }
+        for (ms in 100..500 step 100) {
+            for (base in listOf(R.animator.widget_card_appear, R.animator.widget_card_enter,
+                R.animator.widget_card_exit, R.animator.widget_card_move, R.animator.widget_card_move_after_exit)) {
+                val id = SamsungBlurWidgetSurface.timedAnimator(targetContext, base, ms)
+                val animator = android.animation.AnimatorInflater.loadAnimator(targetContext, id)
+                val delay = if (base == R.animator.widget_card_move_after_exit) ms * 65L / 100 else 0L
+                check(animator.totalDuration == ms + delay) { "Wrong duration for $id at $ms ms" }
+            }
+        }
+        val half = targetContext.resources.getInteger(R.integer.widget_card_exit_half_ms).toLong()
+        val exit = android.animation.AnimatorInflater.loadAnimator(targetContext, R.animator.widget_card_exit)
+            as android.animation.AnimatorSet
+        exit.setTarget(layer)
+        exit.currentPlayTime = half
+        check(kotlin.math.abs(layer.alpha - .5f) < .02f)
+        layer.pivotY = 400f
+        val delayed = android.animation.AnimatorInflater.loadAnimator(targetContext, R.animator.widget_card_move_after_exit)
+            as android.animation.AnimatorSet
+        delayed.setTarget(layer)
+        delayed.currentPlayTime = half
+        check(layer.pivotY == 400f)
+        delayed.currentPlayTime = exit.totalDuration
+        check(layer.pivotY in 1f..399f)
+        delayed.currentPlayTime = delayed.totalDuration
+        check(layer.pivotY == 0f)
         verify(R.animator.widget_surface_bounds, viewport, viewport)
         verify(R.animator.widget_blur_card_bounds, blurWidth, cardHeight)
         verify(R.animator.widget_blur_check_box_bounds, blurWidth, blurHeight)

@@ -1,5 +1,6 @@
 package com.aodcards
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -402,8 +403,26 @@ class MainActivity : Activity() {
         dialog.window?.setLayout(minOf(dp(400), resources.displayMetrics.widthPixels - dp(40)), ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
+    private var refreshAnimationControls: (() -> Unit)? = null
+
+    private fun animationHint(): Int {
+        if (!AodCardsWidgetProvider.supportsFixedSurface(this) || !SamsungBlurWidgetSurface.available)
+            return R.string.animation_unsupported
+        if (settings.showWhenScreenOn) return R.string.animation_screen_on
+        val manager = AppWidgetManager.getInstance(this)
+        val ids = manager.getAppWidgetIds(ComponentName(this, AodCardsWidgetProvider::class.java))
+        val density = resources.displayMetrics.density
+        if (ids.isNotEmpty() && ids.none { id ->
+            val (w, h) = WidgetRenderer.sizeFor(manager.getAppWidgetOptions(id))
+            SamsungWidgetSurface.supportsSize(this, Math.round(w * density).coerceAtLeast(1),
+                Math.round(h * density).coerceAtLeast(1))
+        }) return R.string.animation_size
+        return R.string.animation_duration_hint
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshAnimationControls?.invoke()
         val enabled = CardState.hasAccess(this)
         notificationStatus.text = if (enabled) getString(R.string.localized_017) else getString(R.string.localized_018)
         notificationStatus.setTextColor(if (enabled) GREEN else AMBER)
@@ -535,6 +554,61 @@ class MainActivity : Activity() {
             renderPreview()
             updateWidget()
         }
+        addSeparator(sizeCard)
+        val durationLabel = getString(R.string.animation_duration)
+        val durationValue = text("", 15f, BLUE, true)
+        fun updateDuration(bar: android.widget.SeekBar, scale: Float) {
+            durationValue.text = durationText(this, bar.progress * 100, scale)
+            bar.stateDescription = durationValue.text
+        }
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(text(durationLabel, 15f, INK, true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(durationValue)
+        }
+        sizeCard.addView(header, wrap())
+        val durationHint = text("", 12f, MUTED).apply {
+            setPadding(0, dp(4), 0, 0)
+        }
+        sizeCard.addView(durationHint, wrap())
+        val durationSlider = android.widget.SeekBar(this).apply {
+            max = 5
+            progress = settings.animationDurationMs / 100
+            contentDescription = durationLabel
+            updateDuration(this, ValueAnimator.getDurationScale())
+            progressTintList = ColorStateList.valueOf(BLUE)
+            thumbTintList = ColorStateList.valueOf(BLUE)
+            tickMark = circle(MUTED).apply { setSize(dp(3), dp(3)) }
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    settings.animationDurationMs = progress * 100
+                    updateDuration(bar, ValueAnimator.getDurationScale())
+                }
+                override fun onStartTrackingTouch(bar: android.widget.SeekBar) = Unit
+                override fun onStopTrackingTouch(bar: android.widget.SeekBar) = Unit
+            })
+        }
+        refreshAnimationControls = {
+            val hint = animationHint()
+            durationHint.setText(hint)
+            durationSlider.isEnabled = hint == R.string.animation_duration_hint
+            durationValue.visibility = if (durationSlider.isEnabled) View.VISIBLE else View.GONE
+            header.alpha = if (durationSlider.isEnabled) 1f else .55f
+        }
+        durationSlider.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            private val listener = ValueAnimator.DurationScaleChangeListener {
+                runOnUiThread { updateDuration(durationSlider, ValueAnimator.getDurationScale()) }
+            }
+            override fun onViewAttachedToWindow(view: View) {
+                ValueAnimator.registerDurationScaleChangeListener(listener)
+                updateDuration(durationSlider, ValueAnimator.getDurationScale())
+            }
+            override fun onViewDetachedFromWindow(view: View) {
+                ValueAnimator.unregisterDurationScaleChangeListener(listener)
+            }
+        })
+        sizeCard.addView(durationSlider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
         groups.addView(sizeCard, cardMargins(bottom = 8))
 
         groups.addView(settingsGroup(getString(R.string.localized_045), getString(R.string.localized_046)))
@@ -579,6 +653,7 @@ class MainActivity : Activity() {
         addSeparator(behaviorCard)
         behaviorCard.addView(switchRow(getString(R.string.show_on_screen_on), getString(R.string.show_on_screen_on_hint), settings.showWhenScreenOn) {
             settings.showWhenScreenOn = it
+            refreshAnimationControls?.invoke()
             renderPreview()
             updateWidget()
         }, wrap())
@@ -1341,6 +1416,12 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        internal fun durationText(context: android.content.Context, ms: Int, scale: Float): String = when {
+            ms == 0 -> context.getString(R.string.animation_off)
+            scale == 0f -> context.getString(R.string.animation_system_off)
+            else -> context.getString(R.string.animation_ms, Math.round(ms * scale))
+        }
+
         private const val TAB_CUSTOMIZE = 0
         private const val TAB_ABOUT = 1
         private const val TAB_FILTER = 2

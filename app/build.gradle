@@ -26,3 +26,40 @@ android {
         }
     }
 }
+
+// Samsung RemoteViews accepts animator resource IDs only. Generate the five
+// timings from the same curves and keep explicit resource references for R8.
+abstract class GenerateCardAnimations extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract ConfigurableFileCollection getTemplates()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+
+    @TaskAction void generate() {
+        def root = outputDir.get().asFile
+        def anim = new File(root, 'animator')
+        def values = new File(root, 'values')
+        anim.mkdirs()
+        values.mkdirs()
+        def arrays = new StringBuilder('<resources>\n')
+        templates.files.sort().each { template ->
+            def name = template.name - '.xml'
+            arrays << "<array name=\"${name}_timings\">\n"
+            (100..500).step(100).each { ms ->
+                def id = "${name}_${ms}"
+                new File(anim, id + '.xml').text = template.text
+                    .replace('@integer/widget_card_transition_ms', ms.toString())
+                    .replace('@integer/widget_card_exit_half_ms', (ms * 65).intdiv(100).toString())
+                arrays << "<item>@animator/${id}</item>\n"
+            }
+            arrays << '</array>\n'
+        }
+        new File(values, 'card_timings.xml').text = arrays.append('</resources>').toString()
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def generate = tasks.register("generate${variant.name.capitalize()}CardAnimations", GenerateCardAnimations) {
+        templates.from(fileTree('src/main/res/animator') { include 'widget_card_*.xml' })
+    }
+    variant.sources.res.addGeneratedSourceDirectory(generate, { it.outputDir })
+}

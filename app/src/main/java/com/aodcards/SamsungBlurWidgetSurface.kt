@@ -40,8 +40,28 @@ internal object SamsungBlurWidgetSurface {
 
     val available: Boolean get() = SamsungWidgetSurface.available && api != null
 
+    // A scaled layer starts at translationY + (1 - scaleY) * pivotY.
+    // Samsung XML can animate to a constant zero while each row starts at its own offset.
+    internal fun movePivot(delta: Int, scaleY: Float): Float =
+        if (kotlin.math.abs(1f - scaleY) < .001f) 0f else delta / (1f - scaleY)
+
+    internal fun timedAnimator(context: Context, animator: Int, durationMs: Int): Int {
+        val array = when (animator) {
+            R.animator.widget_card_appear -> R.array.widget_card_appear_timings
+            R.animator.widget_card_enter -> R.array.widget_card_enter_timings
+            R.animator.widget_card_exit -> R.array.widget_card_exit_timings
+            R.animator.widget_card_move -> R.array.widget_card_move_timings
+            R.animator.widget_card_move_after_exit -> R.array.widget_card_move_after_exit_timings
+            else -> return animator
+        }
+        val variants = context.resources.obtainTypedArray(array)
+        return try { variants.getResourceId(durationMs / 100 - 1, animator) }
+        finally { variants.recycle() }
+    }
+
     fun create(context: Context, settings: SettingsRepository, root: ViewGroup,
-        hasMusic: Boolean, hasOverflow: Boolean): RemoteViews? {
+        hasMusic: Boolean, hasOverflow: Boolean, animations: Map<Int, Int> = emptyMap(),
+        oldTops: List<Int?> = emptyList(), recordTop: ((Int, Int) -> Unit)? = null, exitTops: List<Int?> = emptyList()): RemoteViews? {
         val blur = api ?: return null
         val animate = SamsungWidgetSurface.boundsAnimator ?: return null
         if (!SamsungWidgetSurface.supportsSize(context, root.width, root.height)) return null
@@ -77,10 +97,14 @@ internal object SamsungBlurWidgetSurface {
         }
         LockStarLauncher.bind(context, views)
 
-        fun bitmapLayer(area: Rect, card: Boolean = false, draw: (Canvas) -> Unit = root::draw): RemoteViews {
+        fun bitmapLayer(area: Rect, card: Boolean = false, animation: Int? = null, pivot: Float = 0f, draw: (Canvas) -> Unit = root::draw): RemoteViews {
             val id = R.id.widget_blur_layer
             val bitmapHeight = if (card) cardHeight else layerHeight
-            val animator = if (card) R.animator.widget_blur_card_bounds else R.animator.widget_blur_check_box_bounds
+            val animator = when {
+                animation != null -> timedAnimator(context, animation, settings.animationDurationMs)
+                card -> R.animator.widget_blur_card_bounds
+                else -> R.animator.widget_blur_check_box_bounds
+            }
             val bitmap = Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888)
             bitmap.density = Bitmap.DENSITY_NONE
             val canvas = Canvas(bitmap)
@@ -91,13 +115,14 @@ internal object SamsungBlurWidgetSurface {
                 setViewLayoutWidth(id, bitmapWidth.toFloat(), px)
                 setViewLayoutHeight(id, bitmapHeight.toFloat(), px)
                 setFloat(id, "setPivotX", 0f)
-                setFloat(id, "setPivotY", 0f)
+                setFloat(id, "setPivotY", pivot)
                 setFloat(id, "setScaleX", area.width().toFloat() / bitmapWidth)
                 setFloat(id, "setScaleY", area.height().toFloat() / bitmapHeight)
                 setFloat(id, "setTranslationX", area.left.toFloat())
                 setFloat(id, "setTranslationY", area.top.toFloat())
                 setInt(id, "setMinimumWidth", 0)
                 setInt(id, "setMinimumHeight", 0)
+                setFloat(id, "setAlpha", 1f)
                 setIcon(id, "setButtonIcon", Icon.createWithBitmap(bitmap))
                 if (!card) setInt(id, "setBackgroundResource", android.R.color.transparent)
                 animate.invoke(this, id, animator)
@@ -132,7 +157,23 @@ internal object SamsungBlurWidgetSurface {
             // The host blur drawable supplies both the tint and the outline.
             // The foreground bitmap contains only the card's content.
             shell.background = null
-            views.addStableView(R.id.widget_root, bitmapLayer(area, card = true), index)
+            recordTop?.invoke(index, area.top)
+            val destination = exitTops.getOrNull(index)
+            val originalTop = area.top
+            if (destination != null) area.offsetTo(area.left, destination)
+            val delta = if (destination != null) originalTop - destination else (oldTops.getOrNull(index) ?: area.top) - area.top
+            val pivot = movePivot(delta, area.height().toFloat() / cardHeight)
+            val animation = when {
+                pivot == 0f -> animations[index]
+                destination != null -> R.animator.widget_card_move_after_exit
+                else -> R.animator.widget_card_move
+            }
+            // Never recycle a fading view into the next card at this position.
+            val stableId = if (animation == R.animator.widget_card_exit) WidgetRows.MAX_VISIBLE_CARDS + 3 else index
+            views.addStableView(R.id.widget_root, bitmapLayer(area, card = true, animation = animation, pivot = pivot) { canvas ->
+                canvas.translate(0f, (area.top - originalTop).toFloat())
+                root.draw(canvas)
+            }, stableId)
         }
         if (hasMusic) {
             val musicBounds = Rect(0, 0, root.width, bounds.top)

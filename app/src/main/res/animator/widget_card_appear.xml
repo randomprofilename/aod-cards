@@ -1,0 +1,14 @@
+<!-- Move both edges together so the CheckBox stays full height even on frame zero.
+     204 = lockstar_fixed_card_bitmap_height_px + 12. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:ordering="together">
+    <objectAnimator android:propertyName="left" android:valueFrom="0" android:valueTo="0"
+        android:valueType="intType" android:duration="1" />
+    <objectAnimator android:propertyName="right" android:valueFrom="@integer/lockstar_fixed_blur_bitmap_width_px"
+        android:valueTo="@integer/lockstar_fixed_blur_bitmap_width_px" android:valueType="intType" android:duration="1" />
+    <objectAnimator android:propertyName="top" android:valueFrom="12" android:valueTo="0"
+        android:interpolator="@android:interpolator/linear_out_slow_in" android:valueType="intType" android:duration="@integer/widget_card_transition_ms" />
+    <objectAnimator android:propertyName="bottom" android:valueFrom="204" android:valueTo="@integer/lockstar_fixed_card_bitmap_height_px"
+        android:interpolator="@android:interpolator/linear_out_slow_in" android:valueType="intType" android:duration="@integer/widget_card_transition_ms" />
+    <objectAnimator android:propertyName="alpha" android:valueFrom="0.0" android:valueTo="1.0"
+        android:interpolator="@android:interpolator/linear_out_slow_in" android:valueType="floatType" android:duration="@integer/widget_card_transition_ms" />
+</set>

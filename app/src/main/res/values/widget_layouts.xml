@@ -34,4 +34,7 @@
     <item name="widget_cards_intrinsic_tap_unlock" type="layout">@layout/widget_cards_intrinsic</item>
     <item name="widget_cards_blurred" type="layout">@layout/widget_cards_surface</item>
     <item name="widget_cards_blurred_tap_unlock" type="layout">@layout/widget_cards_surface</item>
+    <integer name="widget_card_transition_ms">200</integer>
+    <!-- fast_out_linear_in reaches 50% at 65% of its duration. -->
+    <integer name="widget_card_exit_half_ms">130</integer>
 </resources>

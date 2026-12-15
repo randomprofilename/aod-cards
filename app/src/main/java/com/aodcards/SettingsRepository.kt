@@ -56,6 +56,9 @@ class SettingsRepository(context: Context) {
         set(value) { prefs.edit().putInt("custom_notification_scale", value.coerceIn(-1, 2)).apply() }
     val effectiveCustomNotificationScale: Int
         get() = customNotificationScale.takeIf { it >= 0 } ?: widgetScale
+    var animationDurationMs: Int
+        get() = prefs.getInt("animation_step", 2).coerceIn(0, 5) * 100
+        set(value) { prefs.edit().putInt("animation_step", (value / 100).coerceIn(0, 5)).apply() }
     var maxTextLines: Int
         get() = prefs.getInt("max_text_lines", 2).coerceIn(2, 3)
         set(value) { prefs.edit().putInt("max_text_lines", value.coerceIn(2, 3)).apply() }
