@@ -123,7 +123,6 @@ class AodCardsWidgetProvider : AppWidgetProvider() {
                                         val app = context.applicationContext
                                         if (runCatching { manager.updateAppWidget(widgetId, outgoing) }.isSuccess) {
                                             rendered.put(widgetId, pending)
-                                            Log.d("AODCards", "Published card exit")
                                             handler.postDelayed({
                                                 if (rendered.get(widgetId) === pending) {
                                                     try {

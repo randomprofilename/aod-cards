@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0
+
+- Wake the screen for new notifications
+- Animate notification cards as they appear and disappear
+- Tap to unlock and long press to open LockStar toggles
+- Fix notification cards flickering when their content updates
+- Keep the navigation bar blur in sync with scrolling in settings
+
 ## v0.3.0
 
 - Add background blur to individual notification cards on supported Samsung devices

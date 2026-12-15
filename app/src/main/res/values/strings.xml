@@ -76,8 +76,6 @@
     <string name="localized_001">Ongoing notifications</string>
     <string name="localized_002">Active</string>
     <string name="localized_003">Notifications on Always On Display</string>
-    <string name="localized_004">Refresh</string>
-    <string name="localized_005">Refresh widget notifications</string>
     <string name="localized_006">Connection</string>
     <string name="localized_007">Permissions and background activity</string>
     <string name="localized_008">Cards appear when the screen is off and are hidden when it turns on.</string>
@@ -138,8 +136,6 @@
     <string name="localized_063">Third-party widget availability depends on the LockStar and firmware versions.</string>
     <string name="localized_064">Demo</string>
     <string name="localized_065">Widget instance to preview</string>
-    <string name="localized_066">First enable notification access on the Access tab.</string>
-    <string name="localized_067">Refreshing notifications. The status appears above the preview.</string>
     <string name="localized_068">Notification access unavailable\nOpen the Access tab to connect the service.</string>
     <string name="localized_069">Unable to refresh notifications\nTap Refresh to try again.</string>
     <string name="localized_070">Connecting to notifications…</string>

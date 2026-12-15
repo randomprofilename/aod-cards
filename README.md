@@ -14,17 +14,14 @@ Notification and music cards for Samsung Always On Display.
 
 </div>
 
-> **Provided as is.** Use it at your own discretion; compatibility and reliability are not guaranteed.
->
-> **Built for my own phone.** I made this with AI assistance for my Samsung Galaxy Z Fold8. Behavior on other devices, firmware, or LockStar versions may differ.
+> I built AOD Cards with AI assistance and tested it on my Galaxy Z Fold8. Compatibility varies by device, firmware, and LockStar version.
 
 ## At a glance
 
-- **Designed to feel native** — notification cards styled to match Samsung One UI as closely as possible.
-- **Your layout** — choose how much screen space your widget takes up.
-- **Your content** — show full text, just the sender, or only the app; exclude apps you don’t need.
-- **App-designed notifications** — optionally preserve an app’s notification appearance as a bounded snapshot inside a card. Off by default, preserving standard notification handling; enable it in the collapsible Experimental block at the bottom of the Widget tab, choose a separate size, or open the info dialog for an example and performance tradeoffs. While enabled, hidden details, compact mode, and image limits fall back to the app identity.
-- **Live preview** — adjust the look using your notifications or built-in demo content.
+- **Beautiful notification cards on your Always On Display**, with native One UI background blur.
+- Match your phone’s light or dark mode, or choose a fixed theme for your cards.
+- Choose full text, sender only, or app only. Hide notifications from selected apps.
+- Wake the screen for new notifications. This is off by default and respects silent channels and Do Not Disturb.
 
 <p align="center">
   <img src="preview.png" alt="In-app preview with demo notification cards and an overflow counter" width="520">
@@ -32,28 +29,20 @@ Notification and music cards for Samsung Always On Display.
 
 ## Get started
 
-You’ll need a Samsung device running **Android 16 (API 36) or later**, plus **Good Lock / LockStar** with support for third-party AOD widgets. Availability depends on your firmware and LockStar version.
-
 1. Install the APK and open **AOD Cards**.
 2. On the **Access** tab, grant notification access and disable battery optimization to allow the app to run in the background.
 3. Open **Good Lock → LockStar → Always On Display** and add **AOD Cards**.
 4. Customize the appearance on the **Widget** tab and excluded apps on the **Filter** tab.
 
-> **Empty LockStar preview?** Enable **Show notifications when the screen is on** in AOD Cards while placing the widget. You can turn it off afterward.
+## Things to know
 
-## Known issues
-
-- **Widget dimming.** LockStar automatically dims the widget on Always On Display. This behavior cannot be adjusted in AOD Cards.
-- **Touch gestures over the widget.** Android cannot pass touches through the widget to the lock screen, so **Unlock on tap** requests the unlock from the widget itself. The unlock animation may look a little choppy because of this.
-- **Hold to edit.** On supported Samsung firmware, long-press the widget to open LockStar, just like the app's **Open LockStar** button. This also works with **Unlock on tap** disabled.
-- **Blank widget after folding.** Samsung foldables use a compatibility rendering workaround for this LockStar issue. It has been tested on the Galaxy Z Fold8; behavior may vary with firmware and LockStar versions. [LockStar bug report](https://community.samsung.com/kr/conversations/z/%EB%9D%BD%EC%8A%A4%ED%83%80-%EC%9E%A0%EA%B8%88%ED%99%94%EB%A9%B4-%EC%9C%84%EC%A0%AF-%EC%82%AC%EB%9D%BC%EC%A7%80%EB%8A%94-%ED%98%84%EC%83%81/r1_39283450?commentId=r1_39298889)
+- **Widget dimming.** LockStar applies a 60% black overlay to the entire widget on AOD. Even pure white text appears gray (`#666666`). AOD Cards can’t adjust or disable this overlay.
+- **Widget gestures.** LockStar can mistake a swipe across the widget for a tap and trigger the unlock prompt if **Unlock on tap** is enabled. Long-pressing the widget to open LockStar can also be inconsistent.
 - **Google Play Protect warning.** Google Play Protect may flag the provided APK as dangerous. If you don’t trust the provided APK, you can [build it from source](#build).
 
 ## Privacy
 
-Notification data stays on your device and is not saved to disk by the app. No telemetry, analytics, tracking, or other data collection beyond what’s needed to display your notifications. How notifications appear may differ from your system privacy settings.
-
-For example, if you don’t want attachments or notification details to appear, explicitly disable them in the widget settings.
+AOD Cards processes notifications on your device and has no analytics or tracking. The widget may show different details than your lock screen. Use the widget’s content and image settings to hide sensitive information.
 
 ## Build
 
@@ -72,22 +61,14 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`. On Windows, use `gradlew.bat`.
 ./gradlew assembleDebugAndroidTest lintDebug
 ```
 
-To run the regression suite on a connected API 36+ device:
+Run the regression suite on a connected Android 16+ device. Keep the screen unlocked and the app visible for UI checks.
 
 ```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w com.aodcards.test/com.aodcards.RegressionInstrumentation
+adb shell am instrument -w -e wake_test_window true com.aodcards.test/com.aodcards.RegressionInstrumentation
 ```
 
-Inspect runtime cache hits/misses, cached bytes, and custom notification render count/timing:
-
-```sh
-adb shell dumpsys activity service com.aodcards/.NotificationListener
-```
-
-Counters are cumulative for the current process and contain no notification text. Custom snapshots are reused across screen and ranking events when the source, size, and permitted detail level are unchanged.
-
-Visual checks require a visible app window. Actual AOD behavior and battery usage need separate testing on a Samsung device.
+Test AOD behavior and battery usage separately on a Samsung device.
 
 </details>

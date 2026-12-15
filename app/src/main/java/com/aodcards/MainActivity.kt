@@ -175,32 +175,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun connectionSummary(): View = LinearLayout(this).apply {
+    private fun connectionSummary(): View = text("", 13f, MUTED).apply {
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(30, 62, 145, 255)),
+            rounded(SURFACE, dp(20), null), null)
+        setPadding(dp(14), dp(6), dp(14), dp(6))
+        minHeight = dp(40)
         gravity = Gravity.CENTER_VERTICAL
-        background = rounded(SURFACE, dp(20), null)
-        val status = text("", 13f, MUTED).apply {
-            setPadding(dp(14), dp(6), dp(4), dp(6))
-            minHeight = dp(40)
-            gravity = Gravity.CENTER_VERTICAL
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { selectTab(TAB_ABOUT) }
-            statusLabels += this
-        }
-        addView(status, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(text(getString(R.string.localized_004), 13f, BLUE, true).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(40)
-            setPadding(dp(12), dp(6), dp(14), dp(6))
-            contentDescription = getString(R.string.localized_005)
-            isClickable = true
-            isFocusable = true
-            background = RippleDrawable(ColorStateList.valueOf(Color.argb(30, 62, 145, 255)), null,
-                rounded(Color.WHITE, dp(20), null))
-            setOnClickListener { forceRefreshNotifications() }
-        }, LinearLayout.LayoutParams(-2, -2))
+        maxLines = 1
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        isFocusable = true
+        setOnClickListener { selectTab(TAB_ABOUT) }
+        statusLabels += this
     }
 
     private fun aboutPage() = scrollPage { content ->
@@ -1265,17 +1250,6 @@ class MainActivity : Activity() {
         updatePreviewModeButtons()
         renderPreview()
         return card
-    }
-
-    private fun forceRefreshNotifications() {
-        val enabled = CardState.hasAccess(this)
-        if (!enabled) {
-            Toast.makeText(this, getString(R.string.localized_066), Toast.LENGTH_LONG).show()
-            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            return
-        }
-        NotificationListener.forceRefresh(this)
-        Toast.makeText(this, getString(R.string.localized_067), Toast.LENGTH_SHORT).show()
     }
 
     private fun previewModeButton(label: String, action: () -> Unit) = TextView(this).apply {
