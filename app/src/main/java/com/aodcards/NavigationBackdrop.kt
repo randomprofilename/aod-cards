@@ -25,7 +25,11 @@ class NavigationBackdrop(context: Context, private val source: View) : View(cont
     private var snapshot: Bitmap? = null
     private var needsCapture = true
     private var observer: ViewTreeObserver? = null
-    private val scrolled = ViewTreeObserver.OnScrollChangedListener { needsCapture = true }
+    private val scrolled = ViewTreeObserver.OnScrollChangedListener {
+        // A scroll can be reported after pre-draw. A single scrollTo may be the last frame.
+        needsCapture = true
+        postInvalidateOnAnimation()
+    }
     private val laidOut = ViewTreeObserver.OnGlobalLayoutListener { needsCapture = true }
     private val preDraw = ViewTreeObserver.OnPreDrawListener {
         if (needsCapture || hasDirtyContent(source)) capture()

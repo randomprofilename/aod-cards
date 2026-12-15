@@ -157,6 +157,7 @@ class RegressionInstrumentation : Instrumentation() {
                 Thread.sleep(50)
             }
             check(appsLoaded) { "Application filter did not finish loading" }
+            sendStatus(1, Bundle().apply { putString("stream", "Checking navigation backdrop\n") })
             checkNavigationBackdrop(activity)
             onMain {
                 val root = activity.window.decorView
@@ -1046,9 +1047,13 @@ class RegressionInstrumentation : Instrumentation() {
         }
         fun renderedFrame() {
             val ready = java.util.concurrent.CountDownLatch(1)
-            onMain { activity.window.decorView.postOnAnimation { activity.window.decorView.postOnAnimation { ready.countDown() } } }
-            check(ready.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "Frame did not render" }
-            waitForIdleSync()
+            onMain {
+                val decor = activity.window.decorView
+                // Animation callbacks precede drawing. PixelCopy needs a committed frame.
+                decor.viewTreeObserver.registerFrameCommitCallback { ready.countDown() }
+                decor.invalidate()
+            }
+            check(ready.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "Window did not commit a frame" }
         }
         fun pixels(): IntArray {
             var result = IntArray(0)
